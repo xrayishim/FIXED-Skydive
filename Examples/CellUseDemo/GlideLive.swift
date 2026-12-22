@@ -470,7 +470,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             // Stop local capture too. Leave the paired VPN available.
             Task { @MainActor in
                 guard !self.active, model.session?.id == id, !model.closing else { return }
-                await model.stop()
+                await model.stop(preserveRelay:true)
             }
         }
         frameModel = nil

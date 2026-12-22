@@ -91,10 +91,23 @@ precondition(FreeCommand.parse("Skydive take a screenshot") == .screenshot)
 precondition(FreeCommand.parse("Skydive type Hello there") == .edit(.typeText("Hello there")))
 precondition(FreeCommand.parse("Skydive backspace 3") == .edit(.eraseText(count:3)))
 precondition(FreeCommand.parse("Skydive stop session") == .stop)
-for text in ["open Spotify", "Skydive send message", "Skydive delete messages", "Skydive open https://example.com", "Skydive open Spotify then open Mail", "Skydive set brightness to 101 percent", "Skydive backspace 99", "Skydive type " + String(repeating:"a",count:33)] {
+for text in ["can you open Spotify and then play music", "Skydive send message", "Skydive delete messages", "Skydive open https://example.com", "Skydive open Spotify then open Mail", "Skydive set brightness to 101 percent", "Skydive backspace 99", "Skydive type " + String(repeating:"a",count:33)] {
     precondition(FreeCommand.parse(text) == nil, "Unexpected local command")
 }
-print("Free voice command parser and bounded local controls passed")
+precondition(FreeCommand.parse("open Spotify") == .launch(.spotify))
+precondition(FreeCommand.parse("next video") == .scroll(-24))
+precondition(FreeCommand.parse("hey Skydive, open Clock") == .launch(.clock))
+precondition(FreeCommand.parse("set volume 40%") == .level(.init(target:.volume,change:.set(40))))
+precondition(FreeCommand.parse("turn brightness up") == .level(.init(target:.brightness,change:.up)))
+precondition(FreeCommand.parse("don't open Spotify") == nil)
+precondition(FreeCommand.parse("open Spotify and send a message") == nil)
+precondition(!FreeCommandEndpoint.shouldFinish("open Spotify",stableFor:0.20,quietFor:0.20))
+precondition(FreeCommandEndpoint.shouldFinish("open Spotify",stableFor:0.25,quietFor:0.25))
+precondition(FreeCommandEndpoint.shouldFinish("next video",stableFor:0.7,quietFor:0.1))
+precondition(!FreeCommandEndpoint.shouldFinish("type hello",stableFor:0.3,quietFor:0.3))
+precondition(!FreeCommandEndpoint.shouldFinish("open",stableFor:0.3,quietFor:0.3))
+precondition(FreeCommandEndpoint.shouldFinish("open",stableFor:0.5,quietFor:0.5))
+print("Wake-free voice commands and bounded fast endpoint timing passed")
 
 let answer = SessionNote.ink(ink)!
 precondition(answer.text == "Meet at 3." && answer.kind == .reply)

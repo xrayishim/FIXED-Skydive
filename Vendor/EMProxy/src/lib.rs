@@ -7,6 +7,7 @@ use std::{
     os::raw::{c_char, c_int},
     sync::{
         mpsc::{channel, Sender},
+        atomic::{AtomicBool, Ordering},
         Mutex,
     },
 };
@@ -25,6 +26,14 @@ pub struct ProxyHandle {
 
 static GLOBAL_HANDLE: Lazy<Mutex<Option<ProxyHandle>>> = Lazy::new(|| Mutex::new(None));
 static LOG_CALLBACK: Lazy<Mutex<Option<LogCallbackFn>>> = Lazy::new(|| Mutex::new(None));
+// Only a successfully decrypted, allowed local IPv4 packet counts. No
+// packet contents, addresses, keys or logs leave the relay.
+static AUTHENTICATED_TRAFFIC: AtomicBool = AtomicBool::new(false);
+
+#[no_mangle]
+pub extern "C" fn sky_emp_authenticated_traffic() -> bool {
+    AUTHENTICATED_TRAFFIC.load(Ordering::Relaxed)
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn sky_emp_log_callback(cb: Option<LogCallbackFn>) {
@@ -155,6 +164,7 @@ fn start_loopback(bind_addr: SocketAddrV4, server_private: &str, client_public: 
                         }
                         boringtun::noise::TunnResult::WriteToTunnelV4(b, _addr) => {
                             if b.len() < 20 || b[12..16] != [10,7,0,10] || b[16..20] != [10,7,0,1] || !matches!(b[9], 6 | 17) { continue; }
+                            AUTHENTICATED_TRAFFIC.store(true, Ordering::Relaxed);
                             // Swap bytes 12-15 with 16-19
                             b.swap(12, 16);
                             b.swap(13, 17);
@@ -219,6 +229,7 @@ pub unsafe extern "C" fn sky_emp_start(server: *const c_char, client: *const c_c
     if server.is_null() || client.is_null() { return -1; }
     let (Ok(secret), Ok(peer)) = (CStr::from_ptr(server).to_str(), CStr::from_ptr(client).to_str()) else { return -2; };
     let address = SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 51820);
+    AUTHENTICATED_TRAFFIC.store(false, Ordering::Relaxed);
     let handle = match start_loopback(address, secret, peer) {
         Ok(h) => h,
         Err(err) => return err,
@@ -245,6 +256,7 @@ pub unsafe extern "C" fn sky_emp_stop() -> c_int {
             } else {
                 Ok(())
             };
+            AUTHENTICATED_TRAFFIC.store(false, Ordering::Relaxed);
             match (send_res, join_res) {
                 (Ok(()), Ok(())) => 0,
                 (Err(_), _) => -2,

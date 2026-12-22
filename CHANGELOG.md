@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.30.12 (quick voice commands and connection recovery)
+- Free mode accepts exact commands without a wake phrase during an explicitly started session.
+- Finalize short commands after less silence; avoid sending speculative partial transcripts. Use lightweight local screen capture.
+- Preserve the authenticated loopback relay during ordinary reconnects, retry discovery once, and distinguish missing tunnel traffic, discovery, developer services, and pairing failures.
+- Ending voice control still closes screen, microphone and input; no extra paid services or pairing resets.
+
 ## 0.30.11 (on-device Free voice mode)
 - Separate local English speech recognition and exact command routing; no OpenAI login, paid model, API key or cloud fallback.
 - Supports the existing direct-launch catalog, home, scrolling/video paging, screenshots, device levels and bounded focused text edits.

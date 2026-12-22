@@ -69,8 +69,9 @@ private final class FreeAudioPipe: @unchecked Sendable {
     private var freshAfter = Date.distantPast
     private var recognitionFailures = 0
     private var audioActivated = false
+    @ObservationIgnored private var frameStream: AsyncStream<Void>?
 
-    static let hint = "Say “Skydive, open Spotify” or “Skydive, next video”."
+    static let hint = "Say “open Spotify”, “next video”, or “stop session”."
 
     static func authorize() async throws {
         guard await AVAudioApplication.requestRecordPermission() else {
@@ -115,6 +116,11 @@ private final class FreeAudioPipe: @unchecked Sendable {
             engine = capture
             try capture.start()
             message = Self.hint
+            // Use the same lightweight frame path as ChatGPT mode. Keep
+            // the one-slot stream in memory, without encoding/uploading it.
+            let (frames, signal) = AsyncStream<Void>.makeStream(bufferingPolicy:.bufferingNewest(1))
+            frameStream = frames
+            model.liveFrameSignal = signal
             activity.start(local:true)
             activity.update(.sharing)
             let id = generation
@@ -122,7 +128,7 @@ private final class FreeAudioPipe: @unchecked Sendable {
             arm()
             timer = Task { [weak self,weak model] in
                 while !Task.isCancelled, let self, self.generation == id, self.active {
-                    try? await Task.sleep(for:.milliseconds(100))
+                    try? await Task.sleep(for:.milliseconds(50))
                     guard !Task.isCancelled, self.generation == id else { return }
                     guard let model, model.session?.id == deviceID,
                           UIApplication.shared.isProtectedDataAvailable,
@@ -169,7 +175,7 @@ private final class FreeAudioPipe: @unchecked Sendable {
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = true
         request.taskHint = .dictation
-        request.contextualStrings = ["Skydive", "Sky Dive", "next video", "take a screenshot"] + QuickLaunch.directApps.map(\.displayName)
+        request.contextualStrings = ["next video", "scroll down", "scroll up", "take a screenshot", "stop session", "go home"] + QuickLaunch.directApps.map { "open " + $0.displayName }
         pipe.replace(request)
         recognition = recognizer.recognitionTask(with:request) { @Sendable [weak self] result,error in
             let transcript = result?.bestTranscription.formattedString
@@ -192,7 +198,7 @@ private final class FreeAudioPipe: @unchecked Sendable {
             }
             return
         }
-        if !partial.isEmpty, now - partialAt >= 0.48, now - timing.loud >= 0.48 {
+        if FreeCommandEndpoint.shouldFinish(partial,stableFor:now - partialAt,quietFor:now - timing.loud) {
             endingAt = now
             pipe.replace(nil)
         } else if now - beganAt > 25 {
@@ -318,10 +324,12 @@ private final class FreeAudioPipe: @unchecked Sendable {
             audioActivated = false
         }
         let model = self.model
+        if frameStream != nil { model?.liveFrameSignal?.finish(); model?.liveFrameSignal = nil }
+        frameStream = nil
         self.model = nil
         Task {
             await pending?.value
-            if let model, !model.closing { await model.stop() }
+            if let model, !model.closing { await model.stop(preserveRelay:true) }
             closing = false
         }
     }

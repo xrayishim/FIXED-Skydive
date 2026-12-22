@@ -42,15 +42,28 @@ struct Frame {
     var initialized = false, backgrounded = false, canStart = true, discoveryActive = false
     var phoneReady:Bool { hasSession && latestFrame?.metadata.orientation == .portrait }
     var routeAvailable = true
+    var hasExternalRoute:Bool { routeAvailable }
+    var attemptedPairVerification = false
+    var authenticatedTunnelTraffic = false
     var checks = 0
+    var discoveryRestarts = 0
+    var relayStops = 0
+    var makeReachableOnRestart = false
+    func refreshRouteDiagnostics() async {}
     func startWireGuard() -> Bool { checks += 1; return routeAvailable }
     var devices = [DeviceSummary(id:.init(rawValue:"one"))]
     var opened:String?
     var fail = false
     var stops = 0
-    func stop() async { stops += 1; discoveryActive = false; hasSession = false; latestFrame = nil }
+    func stop(preserveRelay:Bool = false) async {
+        stops += 1; if !preserveRelay { relayStops += 1 }; discoveryActive = false; hasSession = false; latestFrame = nil
+    }
     func prepare() async { initialized = true }
     func startDiscovery() { discoveryActive = true }
+    func restartPhoneDiscovery() async {
+        discoveryRestarts += 1; discoveryActive = true
+        if makeReachableOnRestart { devices[0].reachability = .reachable }
+    }
     func connect(to device:DeviceSummary) {
         opened = device.id.rawValue
         if !fail { hasSession = true; latestFrame = Frame() }
@@ -75,7 +88,9 @@ struct Frame {
         model.devices.insert(.init(id:.init(rawValue:"two")),at:0)
         try await model.restorePhone()
         precondition(model.checks == 2 && model.opened == "one")
+        precondition(model.relayStops == 0) // reconnect only the phone, not WireGuard
         await model.stop()
+        precondition(model.relayStops == 1)
         model.opened = nil
         model.devices.removeLast()
         do { try await model.restorePhone(); fatalError() } catch GlideReconnectError.choose {}
@@ -103,7 +118,33 @@ struct Frame {
         await idle.stop()
         try await idle.restorePhone()
         precondition(idle.readyToStream && idle.opened == "one")
-        print("Reconnect, cancellation and repeated screenshot sessions passed")
+        let discovered = ProbeModel()
+        discovered.initialized = true
+        discovered.discoveryActive = true
+        try await discovered.restorePhone()
+        precondition(discovered.relayStops == 0 && discovered.stops == 0 && discovered.discoveryRestarts == 1)
+        let retry = ProbeModel()
+        retry.initialized = true
+        retry.discoveryActive = true
+        retry.devices[0].reachability = .unavailable
+        retry.makeReachableOnRestart = true
+        try await retry.waitForPhone(retry.devices[0],discoveryRetryAfter:.milliseconds(30),discoveryTimeout:.milliseconds(300),timeout:.seconds(1))
+        precondition(retry.discoveryRestarts == 1 && retry.readyToStream && retry.relayStops == 0)
+        let handshake = ProbeModel()
+        handshake.discoveryActive = true
+        handshake.attemptedPairVerification = true
+        handshake.devices[0].reachability = .unavailable
+        do {
+            try await handshake.waitForPhone(handshake.devices[0],discoveryRetryAfter:.milliseconds(25),discoveryTimeout:.milliseconds(100),timeout:.seconds(1))
+            fatalError("Expected missing tunnel traffic")
+        } catch GlideReconnectError.handshake {}
+        precondition(handshake.discoveryRestarts == 1 && handshake.opened == nil)
+        handshake.attemptedPairVerification = false
+        do {
+            try await handshake.waitForPhone(handshake.devices[0],discoveryRetryAfter:.milliseconds(25),discoveryTimeout:.milliseconds(100),timeout:.seconds(1))
+            fatalError("Expected missing discovery")
+        } catch GlideReconnectError.discovery {}
+        print("Reconnect, cancellation, relay reuse, discovery retry and failure diagnosis passed")
     }
 }
 SWIFT

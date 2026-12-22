@@ -221,17 +221,20 @@ struct PhoneSetup: View {
         openSettings = false
         retryPair = false
         work = Task {
-            if model.hasSession || model.agentRun != nil || model.initialized { await model.stop() }
+            if model.hasSession || model.agentRun != nil || model.connecting { await model.stop(preserveRelay:true) }
             guard !Task.isCancelled else { return }
             guard model.startWireGuard() else {
                 fail("Enable the exported SkyDive tunnel in WireGuard. Close any other local relay using port 51820 and retry.")
                 return
             }
             guard !Task.isCancelled else { return }
+            let wasInitialized = model.initialized
             await model.prepare()
             guard !Task.isCancelled else { return }
             guard model.initialized else { fail("Turn on Wi-Fi and allow Local Network in Skydive’s settings.",settings:true); return }
-            model.startDiscovery()
+            if wasInitialized { await model.restartPhoneDiscovery() }
+            else { model.startDiscovery() }
+            guard !Task.isCancelled else { return }
             if forcePair || model.devices.isEmpty { stage = .pair }
             else if model.devices.count == 1 { await find(model.devices[0]) }
             else { stage = .choose }
@@ -275,10 +278,11 @@ struct PhoneSetup: View {
             return
         } catch {
             guard !Task.isCancelled else { return }
+            let reason = model.phoneConnectionProblem(error)
+            if model.hasSession || model.connecting { await model.stop(preserveRelay:true) }
+            guard !Task.isCancelled else { return }
+            explain(reason,settings:true)
         }
-        if model.hasSession || model.connecting { await model.stop() }
-        guard !Task.isCancelled else { return }
-        explain("Skydive couldn’t reach this iPhone. Keep Wi-Fi on, unlock your phone and check Local Network in Skydive’s settings.",settings:true)
     }
 
     private func fail(_ text:String,settings:Bool = false,pair:Bool = false) {

@@ -21,6 +21,9 @@ final class ProbeModel {
         guard hasExternalRoute else { return false }
         do { try WireGuardLoop.start(); return true } catch { return false }
     }
+    var authenticatedTunnelTraffic: Bool { sky_emp_authenticated_traffic() }
+    var attemptedPairVerification: Bool { routeSnapshot.verificationAttempts > 0 }
+
     var hasExternalRoute: Bool {
         guard let route = try? ConnectionRoute(mode: .localVPN, peer: Self.externalPeer) else { return false }
         return VPNRouteCheck.status(for: route) == .tunnel
@@ -380,10 +383,10 @@ final class ProbeModel {
         // An older client may still finish a verification while a route changes.
         guard self.routeDiagnostics === routeDiagnostics else { return }
         routeSnapshot = snapshot
-        if snapshot.verificationSuccesses > 0 {
-            routeMessage = "Pair verification succeeded through this route. Connect to test the next stage."
-        } else if let event = snapshot.events.last, event.outcome == "failed" {
+        if let event = snapshot.events.last, event.outcome == "failed" {
             routeMessage = "Verification failed: \(event.code ?? "unknown") at \(event.stage ?? "unknown")."
+        } else if snapshot.verificationSuccesses > 0 {
+            routeMessage = "Pair verification succeeded through this route. Connect to test the next stage."
         } else {
             switch snapshot.path {
             case .direct: routeMessage = "Direct Wi-Fi route selected for comparison."
@@ -481,6 +484,46 @@ final class ProbeModel {
                 : "Discovery ended. Tap View report for transport details, or Retry discovery."
             Task { [weak self] in await self?.refreshDiagnostics() }
         })
+    }
+
+    // Refresh Bonjour discovery without destroying an established WireGuard
+    // cryptographic session. A stale reachability snapshot cannot authorize input.
+    func restartPhoneDiscovery() async {
+        await availability.stop()
+        guard !Task.isCancelled, !backgrounded else { return }
+        if !hasSession && !connecting { lastFailure = nil }
+        startDiscovery()
+    }
+
+    func phoneConnectionProblem(_ error: Error) -> String {
+        switch error as? GlideReconnectError {
+        case .tunnel: return "Turn on SkyDive in WireGuard. Close another local relay if one is running."
+        case .handshake: return "WireGuard is on, but no authenticated tunnel traffic arrived. Close Skydive, turn SkyDive off and on in WireGuard, then retry."
+        case .discovery: return "No reachable saved iPhone was discovered. Check Local Network for Skydive, keep Wi-Fi on, and retry."
+        case .network: return "Could not initialize phone control. Check Local Network for Skydive and Wi-Fi."
+        case .portrait: return "Hold your iPhone upright and unlock it, then retry."
+        case .busy: return "Phone control is busy. Wait a moment and try again."
+        case .pairing, .choose: return "Open Phone control and select your saved iPhone."
+        default: break
+        }
+        if error is GlideReconnectError {
+            switch lastFailure {
+            case .localNetworkDenied: return "Allow Local Network for Skydive in iPhone Settings."
+            case .developerModeDisabled: return "Turn on Developer Mode under Privacy & Security."
+            case .deviceLocked: return "Unlock this iPhone and retry."
+            case .deviceBusy: return "End any other phone-control session, then retry."
+            case .developerImageUnavailable, .developerImageIncompatible:
+                return "Developer services are unavailable for this iOS version. Mount the DeveloperDiskImage using your computer, then retry."
+            case .needsPairing, .pairingTimedOut, .pairingRejected, .incorrectPairingCode, .corruptPairingRecord, .peerAuthenticationFailed:
+                return "The saved pairing could not be verified. Open Phone control to reconnect or pair again."
+            case .decoderFailed, .mediaStalled:
+                return "The phone connected but its screen did not arrive. Keep it unlocked and upright, then retry."
+            default:
+                if let failure = lastFailure { return "\(failure.userFacing.title). \(failure.userFacing.message)" }
+                return "Phone control did not become ready. Open Settings → Phone control and retry the saved connection."
+            }
+        }
+        return error.localizedDescription
     }
 
     func refreshDiagnostics() async {
@@ -735,8 +778,10 @@ final class ProbeModel {
         }
     }
 
-    func stop() async {
-        defer { WireGuardLoop.stop() }
+    func stop(preserveRelay: Bool = false) async {
+        // End all screen/input services. An ordinary voice-session stop or
+        // retry can keep just the authenticated loopback VPN relay warm.
+        defer { if !preserveRelay { WireGuardLoop.stop() } }
         agentRun?.cancel("stoppedByUser", notify: false)
         stopSequence("stoppedByUser")
         disarmSelectedTap(status: "stopped")

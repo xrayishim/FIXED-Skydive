@@ -22,7 +22,7 @@ struct GlideHome: View {
     @State private var free = FreeVoiceSession()
     @AppStorage("skydive.freeMode") private var freeMode = false
     @State private var freeConsent = false
-    @AppStorage("skydive.freeConsent.v1") private var freeConsentGiven = false
+    @AppStorage("skydive.freeConsent.v2") private var freeConsentGiven = false
     private var sessionActive: Bool { live.active || free.active }
     private var listening: Bool { live.streaming || free.active }
     @AppStorage("glide.connectedOnce") private var returning = false
@@ -142,15 +142,11 @@ struct GlideHome: View {
                 }
                 try free.start(model)
             } catch {
-                if !free.closing, !model.closing, model.hasSession { await model.stop() }
+                if !free.closing, !model.closing, model.hasSession { await model.stop(preserveRelay:!Task.isCancelled) }
                 guard !Task.isCancelled else { return }
                 switch error as? GlideReconnectError {
                 case .pairing, .choose: setup = true
-                case .tunnel: problem = "Enable SkyDive in WireGuard and close other local relays."
-                case .portrait: problem = "Hold this iPhone upright and try again."
-                case .network, .unavailable: problem = "Check Wi-Fi, phone pairing and Developer Mode, then try again."
-                case .busy: problem = "Phone control is busy. Try again in a moment."
-                default: problem = error.localizedDescription
+                default: problem = model.phoneConnectionProblem(error)
                 }
             }
         }
@@ -177,18 +173,7 @@ struct GlideHome: View {
                 guard !Task.isCancelled else { return }
                 switch error as? GlideReconnectError {
                 case .pairing, .choose: setup = true
-                case .tunnel: problem = "Enable SkyDive in WireGuard and close other local relays using port 51820."
-                case .network: problem = "Check Wi-Fi and Skydive’s Local Network permission, then try again."
-                case .portrait: problem = "Hold your iPhone upright and tap Start again."
-                case .busy: problem = "Phone control is busy. Try again in a moment."
-                default:
-                    switch model.lastFailure {
-                    case .needsPairing, .corruptPairingRecord, .peerAuthenticationFailed:
-                        problem = "Skydive couldn’t verify your pairing. Open Settings, then Phone control to pair again."
-                    case .developerModeDisabled: problem = "Turn on Developer Mode in Settings under Privacy & Security."
-                    case .deviceLocked: problem = "Unlock this iPhone and try again."
-                    default: problem = "Skydive couldn’t reach this iPhone. Check Wi-Fi and tap Start to retry."
-                    }
+                default: problem = model.phoneConnectionProblem(error)
                 }
             }
         }
@@ -401,7 +386,7 @@ struct GlideHome: View {
             Button("Start listening") { freeConsentGiven = true; startFreeSession() }
             Button("Cancel",role:.cancel) {}
         } message: {
-            Text("Skydive listens on this iPhone and uses the paired screen and touch connection. Say “Skydive” before each command. Stop anytime by saying “Skydive, stop session” or by returning here. No audio or screenshots are sent to OpenAI in this mode.")
+            Text("Skydive listens on this iPhone and uses the paired screen and touch connection. Speak direct commands without a wake word while this session is running. Nearby speech may trigger a matching command. Stop anytime by saying “stop session” or by returning here. No audio or screenshots are sent to OpenAI in this mode.")
         }
         .alert("Share screen and microphone?",isPresented:$share) {
             Button("Start listening") { shareConsent = true; startSession() }
@@ -440,9 +425,9 @@ private struct SkydiveSettings: View {
             try Task.checkCancellation()
             screenCheck = "Screen capture is working."
         } catch {
-            screenCheck = "Couldn’t connect. Check Phone control and try again."
+            screenCheck = model.phoneConnectionProblem(error)
         }
-        if !model.closing && (model.hasSession || model.connecting) { await model.stop() }
+        if !model.closing && (model.hasSession || model.connecting) { await model.stop(preserveRelay:true) }
     }
     @State private var logoutError = false
     @State private var destination: Destination?

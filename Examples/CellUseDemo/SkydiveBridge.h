@@ -10,3 +10,4 @@ int32_t skydive_launch_ms(uint64_t request, bool service);
 
 int sky_emp_start(const char *server, const char *peer);
 int sky_emp_stop(void);
+bool sky_emp_authenticated_traffic(void);

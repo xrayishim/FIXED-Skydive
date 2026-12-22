@@ -106,6 +106,40 @@ for invalid in ["[[skydive:routine]]","[[skydive:clock]] trailing","[[skydive:sh
     rejected(cmd)
 }
 precondition(QuickLaunch.parse(["type":"computer.text","text":"[[skydive:instagram]]","count":2]) == nil)
+func level(_ token: String) -> PhoneLevelCommand? {
+    PhoneLevelCommand.parse(["type":"computer.text","text":token])
+}
+let setBrightness = level("[[skydive:brightness:50]]")!
+precondition(setBrightness.target == .brightness && setBrightness.change == .set(50))
+precondition(setBrightness.brightnessValue(current:0.9) == 0.5)
+precondition(level("[[skydive:brightness:up]]")!.brightnessValue(current:0.95) == 1)
+precondition(level("[[skydive:brightness:down]]")!.brightnessValue(current:0.02) == 0)
+let setVolume = level("[[skydive:volume:50]]")!
+precondition(setVolume.target == .volume && setVolume.change == .set(50))
+precondition(setVolume.volumeDirection(current:0.4) == .up)
+precondition(setVolume.volumeDirection(current:0.6) == .down)
+precondition(setVolume.volumeDirection(current:0.51) == nil)
+precondition(level("[[skydive:volume:0]]")!.volumeDirection(current:0.02) == .down)
+precondition(level("[[skydive:volume:100]]")!.volumeDirection(current:0.98) == .up)
+precondition(level("[[skydive:volume:up]]")!.volumeDirection(current:1) == nil)
+precondition(level("[[skydive:volume:down]]")!.volumeDirection(current:0) == nil)
+for token in ["[[skydive:brightness:0]]","[[skydive:volume:100]]","[[skydive:volume:up]]",
+              "[[skydive:volume:down]]","[[skydive:brightness:50]]"] {
+    let command = ["type":"computer.text","text":token]
+    precondition(PhoneLevelCommand.parse(command) != nil)
+    precondition(GlideCursor.permitsCommand(command,outsideApp:false))
+    precondition(QuickLaunch.parse(command) == nil)
+    rejected(command)
+}
+for token in ["[[skydive:volume:101]]","[[skydive:volume:-1]]","[[skydive:volume:1.5]]",
+              "[[skydive:volume:050]]","[[skydive:volume:+50]]","[[skydive:volume:50]] trailing",
+              "[[SKYDIVE:VOLUME:50]]","[[skydive:volume:50:up]]","[[skydive:microphone:50]]"] {
+    let command = ["type":"computer.text","text":token]
+    precondition(PhoneLevelCommand.parse(command) == nil)
+    rejected(command)
+}
+precondition(PhoneLevelCommand.parse(["type":"computer.text","text":"[[skydive:volume:50]]","count":2]) == nil)
+precondition(PhoneLevelCommand.parse(["type":"computer.text","text":"[[skydive:volume:50]]","modifiers":["cmd"]]) == nil)
 let screenshotMarker: [String:Any] = ["type":"computer.text","text":ScreenshotCommand.token]
 precondition(ScreenshotCommand.requested(screenshotMarker))
 precondition(GlideCursor.permitsCommand(screenshotMarker,outsideApp:false))

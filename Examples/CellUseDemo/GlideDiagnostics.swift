@@ -7,7 +7,7 @@ struct GlideReport: Codable, Sendable {
         case serviceEnded, serviceError, confirmation, safetyBlocked, hangup, invalidEvent, replyFailed
     }
     enum Kind: String, Codable {
-        case launch, shortcut, screenshot, home, move, click, drag, hold, scroll, hotkey, press, text, release
+        case launch, shortcut, screenshot, brightness, volume, home, move, click, drag, hold, scroll, hotkey, press, text, release
         case wait, sleep, inspect, confirm, hangup, feedback, unknown
         init(command: String?) {
             guard let command, command.hasPrefix("computer.") else { self = .unknown; return }

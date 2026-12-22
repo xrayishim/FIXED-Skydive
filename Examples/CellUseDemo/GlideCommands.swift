@@ -14,6 +14,58 @@ enum ScreenshotCommand {
     }
 }
 
+// Local-only device level requests. Exact tokens cannot be typed into apps.
+struct PhoneLevelCommand: Equatable {
+    enum Target: String, Hashable { case brightness, volume }
+    enum Change: Equatable { case up, down, set(Int) }
+    enum Direction: Equatable { case up, down }
+    let target: Target
+    let change: Change
+
+    static func parse(_ body: [String:Any]) -> Self? {
+        guard body["type"] as? String == "computer.text",
+              Set(body.keys).isSubset(of:["type","text","modifiers"]),
+              body["modifiers"] == nil || (body["modifiers"] as? [Any])?.isEmpty == true,
+              let text = body["text"] as? String,
+              text.hasPrefix("[[skydive:"), text.hasSuffix("]]"), text.utf8.count <= 35 else { return nil }
+        let parts = text.dropFirst(10).dropLast(2).split(separator:":",omittingEmptySubsequences:false)
+        guard parts.count == 2, let target = Target(rawValue:String(parts[0])) else { return nil }
+        let argument = String(parts[1])
+        let change: Change
+        switch argument {
+        case "up": change = .up
+        case "down": change = .down
+        default:
+            guard let percentage = Int(argument), (0...100).contains(percentage),
+                  String(percentage) == argument else { return nil }
+            change = .set(percentage)
+        }
+        return Self(target:target,change:change)
+    }
+
+    func brightnessValue(current: Double) -> Double {
+        switch change {
+        case .up: min(1,current+0.1)
+        case .down: max(0,current-0.1)
+        case let .set(percentage): Double(percentage)/100
+        }
+    }
+
+    // Hardware volume buttons have discrete steps. Avoid overshooting the
+    // nearest usual 1/16 level; zero and maximum must actually be reached.
+    func volumeDirection(current: Double) -> Direction? {
+        switch change {
+        case .up: current < 0.999 ? .up : nil
+        case .down: current > 0.001 ? .down : nil
+        case let .set(percentage):
+            let requested = Double(percentage)/100
+            let tolerance = percentage == 0 || percentage == 100 ? 0.001 : 0.032
+            guard abs(requested-current) > tolerance else { return nil }
+            return requested > current ? .up : .down
+        }
+    }
+}
+
 struct GlideCursor {
     let width: Int
     let height: Int
@@ -27,9 +79,9 @@ struct GlideCursor {
     }
 
     // The listening surface has no remote tap targets. Only a navigation
-    // request may leave it. A screenshot is a local save, not touch or text input.
+    // request may leave it. Screenshots and level changes never type or tap UI.
     static func permitsCommand(_ command: [String:Any], outsideApp: Bool) -> Bool {
-        if outsideApp || requestsHome(command) || ScreenshotCommand.requested(command) { return true }
+        if outsideApp || requestsHome(command) || ScreenshotCommand.requested(command) || PhoneLevelCommand.parse(command) != nil { return true }
         switch command["type"] as? String {
         case "computer.inspect", "computer.wait", "computer.sleep": return true
         default: return false

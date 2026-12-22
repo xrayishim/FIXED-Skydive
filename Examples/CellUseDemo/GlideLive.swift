@@ -851,6 +851,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         }
         defer { flushReply() }
         var screenshotAttempted = false
+        var levelAttempts = Set<PhoneLevelCommand.Target>()
         for (index,item) in updates.enumerated() {
             try Task.checkCancellation()
             guard let id = item["command_id"] as? String, !id.isEmpty,
@@ -861,8 +862,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             let began = ProcessInfo.processInfo.systemUptime
             let launch = QuickLaunch.parse(body)
             let screenshot = ScreenshotCommand.requested(body)
+            let level = PhoneLevelCommand.parse(body)
             let actionKind: GlideReport.Kind
             if screenshot { actionKind = .screenshot }
+            else if let level { actionKind = level.target == .brightness ? .brightness : .volume }
             else if let launch { actionKind = launch == .routine ? .shortcut : .launch }
             else { actionKind = GlideCursor.requestsHome(body) ? .home : .init(command:kind) }
             // Text replies never enter the touch or keyboard decoder.
@@ -950,6 +953,28 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     try await Task.sleep(for:.seconds(min(2,max(0,seconds))))
                 } else if kind == "computer.inspect" {
                     // Frames are sent continuously by the capture task.
+                } else if let level {
+                    issue = checking ? .safetyCheck : .inputUnavailable
+                    guard levelAttempts.insert(level.target).inserted, !checking, !touching,
+                          cursor.dragStart == nil, feedback.pending == nil,
+                          let device, model.inputReady, model.session?.id == device.id,
+                          let frame = model.latestFrame, valid(frame),
+                          frame.metadata.receivedAt > max(lastAction,shareAfter) else {
+                        throw PhoneLevelControl.LevelError.unavailable
+                    }
+                    issue = .deliveryFailed
+                    let result = try await PhoneLevelControl.apply(level,allowed:{
+                        self.transition == current && self.acceptsRemoteInput(arrival:arrival) &&
+                        !self.checking && !self.touching && self.cursor.dragStart == nil &&
+                        self.leftApp == model.backgrounded && model.inputReady &&
+                        model.session?.id == device.id && model.latestFrame.map(self.valid) == true
+                    },tapVolume:{ direction in
+                        try await device.command(.buttonTap(direction == .up ? .volumeUp : .volumeDown))
+                    })
+                    try Task.checkCancellation()
+                    if transition == current, acceptsRemoteInput(arrival:arrival) {
+                        display(SessionNote(.reply,result),arrival:arrival)
+                    }
                 } else if screenshot {
                     issue = checking ? .safetyCheck : .inputUnavailable
                     guard !screenshotAttempted else { throw GlideError("Only one screenshot per request.") }
@@ -1131,7 +1156,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 }
             } catch {
                 try Task.checkCancellation()
-                if !screenshot { cancelContact() }
+                if !screenshot && level == nil { cancelContact() }
                 if let delivery = error as? PhoneInputDelivery.Failure {
                     switch delivery {
                     case .contextChanged: issue = .contextChanged
@@ -1142,6 +1167,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 if screenshot && acceptsRemoteInput(arrival:arrival) && !checking {
                     let message = (error as? PhoneScreenshot.SaveError)?.localizedDescription
                         ?? "Couldn’t save the screenshot. Try again."
+                    display(SessionNote(.help,message),arrival:arrival)
+                } else if let level, acceptsRemoteInput(arrival:arrival) && !checking {
+                    let message = (error as? PhoneLevelControl.LevelError)?.localizedDescription ??
+                        "Couldn’t change \(level.target.rawValue)."
                     display(SessionNote(.help,message),arrival:arrival)
                 } else if launch == nil && acceptsRemoteInput(arrival:arrival) && !checking {
                     switch issue {

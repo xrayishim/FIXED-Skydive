@@ -100,8 +100,7 @@ enum FreeCommandEndpoint {
             if case .edit = command { return false }
             return true
         }
-        if case .search? = LocalVoiceRequest.parse(partial) { return true }
-        return false
+        return FreeVoicePlan.canQueue(partial)
     }
     static func shouldFinish(_ partial: String, stableFor: Double, quietFor: Double) -> Bool {
         guard !partial.isEmpty else { return false }

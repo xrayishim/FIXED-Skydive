@@ -15,7 +15,7 @@ struct LocalScreen: Sendable {
     let image: CGImage
     let labels: [Label]
 
-    static func inspect(_ image: CGImage) async throws -> Self {
+    static func inspect(_ image: CGImage, desktop: Bool = false) async throws -> Self {
         try await Task.detached(priority:.userInitiated) {
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .fast
@@ -26,7 +26,7 @@ struct LocalScreen: Sendable {
                       candidate.confidence >= 0.6,
                       !candidate.string.isEmpty else { return nil }
                 let box = observation.boundingBox
-                guard (0.06...0.95).contains(1-box.midY) else { return nil }
+                guard desktop || (0.06...0.95).contains(1-box.midY) else { return nil }
                 return Label(text:String(candidate.string.prefix(100)),x:box.midX,y:1-box.midY)
             }.sorted { $0.y < $1.y }
             return Self(image:image,labels:Array(labels.prefix(100)))
@@ -53,10 +53,10 @@ struct LocalScreen: Sendable {
             let candidates = labels.indices.filter {
                 labels[$0].y > 0.77 && ["search","go"].contains(labels[$0].text.lowercased())
             }
-            if keyboardVisible, candidates.count == 1 {
+            if candidates.count == 1, keyboardVisible || labels[candidates[0]].x > 0.74 {
                 return LocalVoiceDecision(operation:"tapLabel",target:candidates[0],x:0,y:0,reply:"")
             }
-        } else if focused, keyboardVisible {
+        } else if focused, keyboardVisible || labels.contains(where:{ LocalVoicePolicy.isSearchTarget($0.text,query:query,typed:false) }) {
             return LocalVoiceDecision(operation:"typeQuery",target:-1,x:0,y:0,reply:"")
         } else if !focused {
             let candidates = labels.indices.filter {

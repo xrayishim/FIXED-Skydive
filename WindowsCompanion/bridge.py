@@ -11,6 +11,7 @@ import ssl
 import threading
 import time
 import uuid
+from urllib.parse import urlencode
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 8765
@@ -168,7 +169,14 @@ class Bridge:
         self.frame = None
         if self.stop_flag.is_set():
             raise Rejected(403)
-        if kind == "click":
+        if kind == "browser":
+            browser = data.get("browser")
+            query = data.get("query", "")
+            if browser not in ("chrome", "default") or not isinstance(query,str) or len(query)>96 or any(not 32<=ord(c)<=126 for c in query):
+                raise Rejected()
+            url = "https://www.google.com/" + ("search?" + urlencode({"q":query}) if query else "")
+            self.desktop.browser(browser,url)
+        elif kind == "click":
             button = data.get("button", "left")
             count = data.get("count", 1)
             if button not in ("left", "right") or type(count) is not int or count not in (1, 2):
@@ -238,8 +246,13 @@ def pairing_string(address, fingerprint, token, remember=False):
     return "skydivepc:" + base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
+def ranked_addresses(addresses, preferred):
+    return sorted({a for a in addresses if local_ipv4(a)}, key=lambda a:(a != preferred,a))
+
+
 def local_ipv4(address):
-    ip = ipaddress.IPv4Address(address)
+    try: ip = ipaddress.IPv4Address(address)
+    except ValueError: return False
     return any(ip in ipaddress.IPv4Network(net) for net in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"))
 
 

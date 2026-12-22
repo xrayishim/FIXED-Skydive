@@ -1,5 +1,5 @@
 import unittest
-from bridge import Bridge, Rejected, local_ipv4, pairing_string, ARM_SECONDS, LEASE_SECONDS, REMEMBER_SECONDS
+from bridge import ranked_addresses, Bridge, Rejected, local_ipv4, pairing_string, ARM_SECONDS, LEASE_SECONDS, REMEMBER_SECONDS
 
 class Desktop:
     def __init__(self):
@@ -8,6 +8,7 @@ class Desktop:
     def input_allowed(self, kind): return self.allowed
     def size(self): return (1920,1080)
     def capture(self, area): return b"fake-jpeg",self.size()
+    def browser(self,*args): self.actions.append(("browser",args))
     def click(self, *args): self.actions.append(("click",args))
     def drag(self, *args): self.actions.append(("drag",args))
     def scroll(self, *args): self.actions.append(("scroll",args))
@@ -39,6 +40,17 @@ class BridgeTests(unittest.TestCase):
         self.reject(403,self.bridge.check_token,"Bearer "+self.bridge.token)
         self.arm()
         self.reject(401,self.bridge.check_token,"Bearer invalid")
+    def test_route(self):
+        self.assertEqual(ranked_addresses(["bad","10.0.0.2","192.168.1.1","127.0.0.1"],"192.168.1.1"),["192.168.1.1","10.0.0.2"])
+    def test_browser(self):
+        self.start()
+        action=dict(kind="browser",browser="chrome",query="cats & dogs",frame=self.frame())
+        self.bridge.input(action)
+        self.assertEqual(self.desktop.actions,[("browser",("chrome","https://www.google.com/search?q=cats+%26+dogs"))])
+        self.reject(409,self.bridge.input,action)
+        for value in ["file","cmd","powershell"]:
+            self.reject(400,self.bridge.input,dict(action,browser=value,frame=self.frame()))
+        self.reject(400,self.bridge.input,dict(action,query="a\nb",frame=self.frame()))
     def test_local_address(self):
         for ip in ["10.0.0.2","172.16.5.6","172.31.9.9","192.168.0.1"]:
             self.assertTrue(local_ipv4(ip))

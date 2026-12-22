@@ -16,6 +16,16 @@ struct PCControlPanel: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
 
+    @State private var local = FreeVoiceSession()
+    @State private var onDevice = true
+    private var running: Bool { local.active || session.active }
+    private var status: String { onDevice ? local.message : session.status }
+    private var preview: UIImage? { onDevice ? local.preview : session.preview }
+    private func stop(_ reason: String = "Session stopped.") {
+        if local.active { local.stop(reason) }
+        if session.active { session.stop(reason) }
+    }
+
     private func pair(_ value: String) {
         do {
             pairing = try PCPairing.parse(value.trimmingCharacters(in:.whitespacesAndNewlines))
@@ -40,7 +50,7 @@ struct PCControlPanel: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment:.leading,spacing:20) {
-                    if let screen = session.preview {
+                    if let screen = preview {
                         Image(uiImage:screen).resizable().scaledToFit()
                             .clipShape(RoundedRectangle(cornerRadius:12)).privacySensitive()
                             .accessibilityLabel("Live PC screen")
@@ -48,17 +58,23 @@ struct PCControlPanel: View {
                         Image(systemName:"desktopcomputer").font(.system(size:62,weight:.light))
                             .foregroundStyle(.blue).frame(maxWidth:.infinity).padding(.vertical,14)
                     }
-                    Text(session.active ? session.status : "Control your PC by voice")
+                    Text(running ? status : "Control your PC by voice")
                         .font(.title2.bold())
-                    if session.active {
-                        Label("Sharing PC screen and iPhone microphone with OpenAI",systemImage:"mic.fill")
+                    if running {
+                        Label(onDevice ? "Voice and screen processed on this iPhone" : "Sharing PC screen and iPhone microphone with OpenAI",systemImage:"mic.fill")
                             .font(.subheadline).foregroundStyle(.secondary)
-                        Button(role:.destructive) { session.stop(); restoreRemembered() } label: {
+                        Button(role:.destructive) { stop(); restoreRemembered() } label: {
                             Label("Stop PC session",systemImage:"stop.fill").frame(maxWidth:.infinity)
                         }.buttonStyle(.borderedProminent).tint(.red).controlSize(.large)
                     } else {
-                        if session.status != "Pair a PC to begin." {
-                            Text(session.status).font(.subheadline).foregroundStyle(.secondary)
+                        if account.signedIn {
+                            Picker("Assistant",selection:$onDevice) {
+                                Text("Free · on device").tag(true)
+                                Text("ChatGPT").tag(false)
+                            }.pickerStyle(.segmented)
+                        }
+                        if !status.isEmpty && status != "Pair a PC to begin." {
+                            Text(status).font(.subheadline).foregroundStyle(.secondary)
                         }
                         Text(remembered ? "Leave the PC companion open and connect to the same private Wi-Fi. Your saved PC is available until its reconnect window expires or you turn it off." : "Open Skydive PC Companion on Windows. Enable Remember my iPhone for QR-free reconnects, then scan its pairing code. Both devices must be on the same private Wi-Fi.")
                             .font(.body).foregroundStyle(.secondary)
@@ -102,9 +118,9 @@ struct PCControlPanel: View {
             }
             .navigationTitle("Windows PC").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement:.cancellationAction) {
-                Button("Done") { session.stop(); pairing = nil; dismiss() }
+                Button("Done") { stop(); pairing = nil; dismiss() }
             }}
-            .interactiveDismissDisabled(session.active)
+            .interactiveDismissDisabled(running)
             .sheet(isPresented:$scanning) {
                 NavigationStack {
                     PCQRScanner(onCode:pair,onError:{ message in problem = message; scanning = false })
@@ -113,18 +129,18 @@ struct PCControlPanel: View {
                         .toolbar { Button("Cancel") { scanning = false } }
                 }
             }
-            .alert("Share PC screen and microphone?",isPresented:$consent) {
-                Button("Start listening") { if let pairing { session.start(pairing,account:account) } }
+            .alert(onDevice ? "Start local PC control?" : "Share PC screen and microphone?",isPresented:$consent) {
+                Button("Start listening") { if let pairing { if onDevice { local.startDesktop(pairing) } else { session.start(pairing,account:account) } } }
                 Button("Cancel",role:.cancel) {}
             } message: {
-                Text("Your PC screen and iPhone microphone will stream to OpenAI until you stop. Close private documents and sensitive apps first. The companion lets this session control your unlocked PC.")
+                Text(onDevice ? "Your iPhone will process your voice and PC screen locally and control your unlocked PC. Web searches go to Google. Close sensitive windows first." : "Your PC screen and iPhone microphone will stream to OpenAI until you stop. Close private documents and sensitive apps first. The companion lets this session control your unlocked PC.")
             }
             .onAppear { if !loaded { loaded = true; restoreRemembered() } }
             .onChange(of:phase) { _, value in
-                if value == .background && session.active { session.stop("Stopped when Skydive left the foreground."); restoreRemembered() }
+                if value == .background && running { stop("Stopped when Skydive left the foreground."); restoreRemembered() }
             }
-            .onChange(of:session.active) { was, now in if was && !now { restoreRemembered() } }
-            .onDisappear { session.stop(); pairing = nil; code = "" }
+            .onChange(of:running) { was, now in if was && !now { restoreRemembered() } }
+            .onDisappear { stop(); pairing = nil; code = "" }
         }
     }
 }

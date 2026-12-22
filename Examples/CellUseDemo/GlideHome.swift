@@ -313,7 +313,7 @@ struct GlideHome: View {
                     Button("Sign in with a code instead") { usingCode = true; authorize = true }
                         .font(.subheadline).padding(.top,16)
                 }
-                if !freeMode && account.signedIn && !account.busy && !sessionActive && !free.closing && reconnect == nil {
+                if !account.busy && !sessionActive && !free.closing && reconnect == nil {
                     Button { pcControl = true } label: {
                         Label("Control Windows PC",systemImage:"desktopcomputer")
                             .font(.subheadline.weight(.semibold)).frame(minHeight:44)

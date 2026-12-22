@@ -66,6 +66,7 @@ private final class FreeAudioPipe: @unchecked Sendable {
     private var generation = UUID()
     private var utterance = UUID()
     private var partial = ""
+    private var queuedUtterance: String?
     private var partialAt = 0.0
     private var beganAt = 0.0
     private var endingAt: Double?
@@ -105,21 +106,11 @@ private final class FreeAudioPipe: @unchecked Sendable {
         generation = UUID()
         active = true; busy = false; recognitionFailures = 0
         freshAfter = .distantPast
-        lastApp = nil; lastTask = ""
+        lastApp = nil; lastTask = ""; queuedUtterance = nil
         planner.reset(); planner.prepare()
         recognizer = local
-        let audio = AVAudioSession.sharedInstance()
         do {
-            try audio.setCategory(.playAndRecord,mode:.default,options:[.defaultToSpeaker,.allowBluetoothHFP,.mixWithOthers])
-            try audio.setActive(true)
-            audioActivated = true
-            let capture = AVAudioEngine()
-            let node = capture.inputNode
-            let format = node.outputFormat(forBus:0)
-            guard format.sampleRate > 0, format.channelCount > 0 else { throw GlideError("Microphone unavailable.") }
-            node.installTap(onBus:0,bufferSize:1024,format:format,block:Self.tap(pipe))
-            engine = capture
-            try capture.start()
+            try beginCapture()
             message = LocalVoicePlanner.available ? Self.hint : "Apple Intelligence unavailable. Basic commands still work."
             // Use the same lightweight frame path as ChatGPT mode. Keep
             // the one-slot stream in memory, without encoding/uploading it.
@@ -149,6 +140,130 @@ private final class FreeAudioPipe: @unchecked Sendable {
             stop(error.localizedDescription)
             throw error
         }
+    }
+
+    private func beginCapture() throws {
+        let audio = AVAudioSession.sharedInstance()
+            try audio.setCategory(.playAndRecord,mode:.default,options:[.defaultToSpeaker,.allowBluetoothHFP,.mixWithOthers])
+            try audio.setActive(true)
+            audioActivated = true
+            let capture = AVAudioEngine()
+            let node = capture.inputNode
+            let format = node.outputFormat(forBus:0)
+            guard format.sampleRate > 0, format.channelCount > 0 else { throw GlideError("Microphone unavailable.") }
+            node.installTap(onBus:0,bufferSize:1024,format:format,block:Self.tap(pipe))
+            engine = capture
+            try capture.start()
+    }
+
+    private(set) var preview: UIImage?
+    private var remote: PCTransport?
+    private var heartbeat: Task<Void,Never>?
+
+    func startDesktop(_ pairing: PCPairing) {
+        guard !active, !closing else { return }
+        let client = PCTransport(pairing)
+        remote = client
+        let id = UUID()
+        generation = id
+        active = true
+        recognitionFailures = 0
+        message = "Connecting to your PC…"
+        timer = Task {
+            do {
+                try await Self.authorize()
+                try await client.start()
+                try Task.checkCancellation()
+                for _ in 0..<20 {
+                    if let frame = try await client.frame() {
+                        try Task.checkCancellation()
+                        preview = UIImage(cgImage:frame.image)
+                        break
+                    }
+                    try await Task.sleep(for:.milliseconds(200))
+                }
+                guard preview != nil, let local = SFSpeechRecognizer(locale:Locale(identifier:"en-US")),
+                      local.supportsOnDeviceRecognition else { throw GlideError("PC screen or local speech unavailable.") }
+                recognizer = local
+                try beginCapture()
+                observeStopEvents()
+                message = "Listening • Try scroll down, search for cats, or read the screen."
+                arm()
+                heartbeat = Task {
+                    while active && generation == id {
+                        do {
+                            try await Task.sleep(for:.seconds(5))
+                            if !busy, let frame = try await client.frame(), generation == id {
+                                preview = UIImage(cgImage:frame.image)
+                            }
+                        } catch {
+                            if generation == id { stop("PC disconnected. Check the companion.") }
+                            return
+                        }
+                    }
+                }
+                while active && generation == id {
+                    try await Task.sleep(for:.milliseconds(50))
+                    guard engine?.isRunning == true else { throw GlideError("Microphone interrupted.") }
+                    tick()
+                }
+            } catch {
+                if generation == id { stop(error.localizedDescription) }
+            }
+        }
+    }
+
+    private func desktopStep(_ step: FreeVoicePlan.Step, client: PCTransport) async throws -> String {
+        try Task.checkCancellation()
+        guard let frame = try await client.frame() else { throw GlideError("PC screen unavailable.") }
+        try Task.checkCancellation()
+        preview = UIImage(cgImage:frame.image)
+        let screen = try await LocalScreen.inspect(frame.image, desktop:true)
+        try Task.checkCancellation()
+        guard !screen.lockedOrSensitive else { throw GlideError("Check the protected PC screen manually.") }
+        var input: [String:Any]
+        var frameID = frame.id
+        switch (step.command, step.request) {
+        case (.scroll(let dy)?, _):
+            input = ["kind":"scroll","steps":dy < 0 ? -6 : 6,"x":0.5,"y":0.5]
+        case (.launch(.chrome)?, _):
+            input = ["kind":"browser","browser":"chrome"]
+        case (.launch(.safari)?, _):
+            input = ["kind":"browser","browser":"default"]
+        case (_, .search(let query,let app)?):
+            guard app == nil || app == .chrome || app == .safari else { throw GlideError("Use a web search on Windows.") }
+            input = ["kind":"browser","browser":app == .chrome || (app == nil && lastApp == .chrome) ? "chrome" : "default","query":query]
+        case (_, .question?):
+            if !LocalVoicePlanner.available { return String(screen.labels.prefix(12).map(\.text).joined(separator:" ").prefix(450)) }
+            let answer = try await planner.decide(request:step.text,history:lastTask,screen:screen,state:"Windows desktop. Answer only. No actions.")
+            guard answer.operation.lowercased() == "answer" else { throw GlideError("Could not answer from the PC screen.") }
+            return String(answer.reply.prefix(450))
+        case (_, .navigate?):
+            let lower = step.text.lowercased()
+            guard let prefix = ["click ","tap ","select "].first(where:{lower.hasPrefix($0)}) else { throw GlideError("Say click followed by the visible label.") }
+            let wanted = String(lower.dropFirst(prefix.count))
+            let matches = screen.labels.filter { $0.text.lowercased() == wanted }
+            guard matches.count == 1, let label = matches.first, !LocalVoicePolicy.risky(wanted),
+                  let latest = try await client.frame(), screen.targetStillMatches(latest.image,x:label.x,y:label.y) else {
+                throw GlideError("Name one unique, stable PC label.")
+            }
+            let checked = try await LocalScreen.inspect(latest.image,desktop:true)
+            guard !checked.lockedOrSensitive, checked.labels.contains(where:{ $0.text.lowercased() == wanted && abs($0.x-label.x)<0.01 && abs($0.y-label.y)<0.01 }) else { throw GlideError("PC screen changed.") }
+            frameID = latest.id
+            input = ["kind":"click","x":label.x,"y":label.y]
+        default: throw GlideError("Try scroll, click a label, open Chrome, search, or ask about the screen.")
+        }
+        try Task.checkCancellation()
+        guard remote === client, active, UIApplication.shared.applicationState == .active else { throw CancellationError() }
+        try await client.send(input,frame:frameID)
+        try await Task.sleep(for:.milliseconds(280))
+        if let updated = try await client.frame() {
+            try Task.checkCancellation()
+            preview = UIImage(cgImage:updated.image)
+        }
+        if case .launch(let app)? = step.command { lastApp = app }
+        lastTask = step.text
+        return "PC command delivered. Listening."
     }
 
     private nonisolated static func tap(_ pipe: FreeAudioPipe) -> AVAudioNodeTapBlock {
@@ -264,54 +379,73 @@ private final class FreeAudioPipe: @unchecked Sendable {
         if command == .stop { stop(); return }
         let clean = LocalVoiceRequest.clean(text).lowercased().trimmingCharacters(in:CharacterSet(charactersIn:".!?"))
         if ["cancel task","cancel that","stop task"].contains(clean) {
+            queuedUtterance = nil
             if busy { action?.cancel(); launcher.cancelLaunch() }
             message = "Task cancelled. Still listening."
             arm(); return
         }
         if busy {
-            // Keep the microphone available for cancellation without
-            // queuing ambient speech or starting overlapping actions.
+            if action?.isCancelled == false, queuedUtterance == nil, FreeVoicePlan.canQueue(text) {
+                queuedUtterance = text
+                message = "Follow-up queued."
+                if let note = SessionNote(.progress,message) { activity.update(.feedback(note)) }
+            }
             arm(); return
         }
         if command == .help {
             message = "Open apps, search for a topic, select a visible result, ask about the screen, scroll, or cancel task."
             arm(); return
         }
-        let task = command == nil ? LocalVoiceRequest.parse(text) : nil
-        guard command != nil || task != nil else { arm(); return }
+        guard let steps = FreeVoicePlan.parse(text) else {
+            message = "Didn't recognize that command. Still listening."
+            if let note = SessionNote(.help,message) { activity.update(.feedback(note)) }
+            arm(); return
+        }
+        runSteps(steps)
+    }
+
+    private func runSteps(_ steps: [FreeVoicePlan.Step]) {
+        let hasLocal = steps.contains { $0.request != nil }
         busy = true
         let generationID = generation
-        message = task != nil ? "Checking the screen…" : "Working…"
+        message = hasLocal ? "Checking the screen…" : "Working…"
         if let note = SessionNote(.progress,message) { activity.update(.feedback(note)) }
-        // Recognition continues while a model is thinking, for stop/cancel.
-        arm()
+        // Leave an in-progress utterance intact when draining the queue.
+        if recognition == nil { arm() }
         guard active, generation == generationID else { return }
         action = Task(priority:.userInitiated) { [weak self] in
             guard let self else { return }
             do {
-                let response: String
-                if let command {
-                    response = try await self.execute(command,id:generationID)
-                    if case .launch(let app) = command {
-                        self.lastApp = app
-                        self.lastTask = "Opened " + app.displayName
-                    } else if command == .home {
-                        self.lastApp = nil; self.lastTask = ""
+                var response = ""
+                for step in steps {
+                    try Task.checkCancellation()
+                    if let client = self.remote {
+                        response = try await self.desktopStep(step,client:client)
+                    } else if let command = step.command {
+                        response = try await self.execute(command,id:generationID)
+                        if case .launch(let app) = command {
+                            self.lastApp = app
+                            self.lastTask = "Opened " + app.displayName
+                        } else if command == .home {
+                            self.lastApp = nil; self.lastTask = ""
+                        }
+                    } else if let task = step.request {
+                        response = try await self.runLocal(task,spoken:step.text,id:generationID)
+                        self.lastTask = String(step.text.prefix(160)) + " — " + String(response.prefix(100))
                     }
-                } else if let task {
-                    response = try await self.runLocal(task,spoken:LocalVoiceRequest.clean(text),id:generationID)
-                    self.lastTask = String(LocalVoiceRequest.clean(text).prefix(160)) + " — " + String(response.prefix(100))
-                } else { return }
+                    self.freshAfter = Date()
+                }
                 try Task.checkCancellation()
                 guard self.active, self.generation == generationID else { return }
                 self.message = response
                 self.activity.performedAction()
-                if task != nil { self.showLocalReply(response,help:false) }
+                if hasLocal { self.showLocalReply(response,help:false) }
                 else if let note = SessionNote(.done,response) { self.activity.update(.feedback(note)) }
             } catch {
                 guard self.active, self.generation == generationID else { return }
                 self.message = Task.isCancelled ? "Task cancelled. Still listening." :
                     ((error as? GlideError)?.localizedDescription ?? "Local AI couldn't finish. Try a simpler request. Still listening.")
+                self.queuedUtterance = nil
                 self.showLocalReply(self.message,help:true)
             }
             guard self.active, self.generation == generationID else { return }
@@ -319,11 +453,15 @@ private final class FreeAudioPipe: @unchecked Sendable {
             self.busy = false
             self.action = nil
             // Don't interrupt a follow-up already being recognized.
-            if self.recognition == nil { self.arm() }
+            if let next = self.queuedUtterance {
+                self.queuedUtterance = nil
+                if let plan = FreeVoicePlan.parse(next) { self.runSteps(plan) }
+            } else if self.recognition == nil { self.arm() }
         }
     }
 
     private func showLocalReply(_ text: String,help: Bool) {
+        guard remote == nil else { return }
         guard let note = SessionNote(help ? .help : .reply,String(text.prefix(450))) else { return }
         let hidden = UserDefaults.standard.bool(forKey:"replies.private")
         _ = activity.requestReply(note.islandPreview(hidden:hidden),hidden:hidden)
@@ -591,15 +729,18 @@ private final class FreeAudioPipe: @unchecked Sendable {
         active = false; busy = false; closing = true; message = reason
         generation = UUID(); utterance = UUID()
         timer?.cancel(); timer = nil
+        heartbeat?.cancel(); heartbeat = nil
+        let desktop = remote
+        remote = nil; preview = nil
         let pending = action; pending?.cancel(); action = nil
         launcher.cancelLaunch()
-        planner.reset(); lastTask = ""; lastApp = nil
+        planner.reset(); lastTask = ""; lastApp = nil; queuedUtterance = nil
         pipe.replace(nil); recognition?.cancel(); recognition = nil; recognizer = nil
         if let engine { engine.stop(); engine.inputNode.removeTap(onBus:0) }
         engine = nil
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers.removeAll()
-        activity.end()
+        if desktop == nil { activity.end() }
         if audioActivated {
             try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation)
             audioActivated = false
@@ -609,6 +750,7 @@ private final class FreeAudioPipe: @unchecked Sendable {
         frameStream = nil
         self.model = nil
         Task {
+            await desktop?.stop()
             await pending?.value
             if let model, !model.closing { await model.stop() }
             closing = false

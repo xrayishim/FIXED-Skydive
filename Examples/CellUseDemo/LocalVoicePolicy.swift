@@ -93,3 +93,52 @@ enum LocalVoicePolicy {
         }
     }
 }
+
+/// Parse all steps before executing any. A chain never silently truncates.
+enum FreeVoicePlan {
+    struct Step {
+        let text: String
+        let command: FreeCommand?
+        let request: LocalVoiceRequest?
+    }
+    static func parse(_ input: String) -> [Step]? {
+        let clean = LocalVoiceRequest.clean(input)
+        guard clean.utf8.count <= 400 else { return nil }
+        let parts = clean.replacingOccurrences(of: #"(?i)[, ]+(?:and )?then[ ,]+"#, with:"|", options:.regularExpression).components(separatedBy:"|")
+        guard (1...4).contains(parts.count) else { return nil }
+        var result: [Step] = []
+        for raw in parts {
+            let text = raw.trimmingCharacters(in:.whitespacesAndNewlines)
+            let command = FreeCommand.parse(text)
+            let request = command == nil ? LocalVoiceRequest.parse(text) : nil
+            guard command != nil || request != nil else { return nil }
+            if parts.count > 1 {
+                guard !LocalVoicePolicy.risky(text) else { return nil }
+                if let command {
+                    switch command {
+                    case .launch, .scroll, .home: break
+                    default: return nil
+                    }
+                }
+                if case .likeCurrentVideo? = request { return nil }
+            }
+            result.append(Step(text:text,command:command,request:request))
+        }
+        return result
+    }
+    static func canQueue(_ input: String) -> Bool {
+        guard let steps = parse(input) else { return false }
+        return steps.allSatisfy { step in
+            if let command = step.command {
+                switch command {
+                case .launch, .scroll, .home: return true
+                default: return false
+                }
+            }
+            switch step.request {
+            case .search?, .navigate?, .question?: return true
+            default: return false
+            }
+        }
+    }
+}

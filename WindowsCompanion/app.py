@@ -12,7 +12,7 @@ import pyautogui as mouse
 from PIL import ImageGrab, ImageTk, ImageDraw
 import qrcode
 from island_geometry import IslandMask, clamp_position
-from bridge import Bridge, LocalServer, handler_for, make_certificate, pairing_string, local_ipv4, PORT
+from bridge import Bridge, LocalServer, handler_for, make_certificate, pairing_string, local_ipv4, ranked_addresses, PORT
 
 # Match screen-capture pixels to input coordinates, even at non-100% scaling.
 try: ctypes.windll.user32.SetProcessDPIAware()
@@ -50,7 +50,7 @@ class Desktop:
         user32.GetClassNameW.argtypes = [ctypes.c_void_p,ctypes.c_wchar_p,ctypes.c_int]
         user32.GetWindowTextW(hwnd,title,512); user32.GetClassNameW(hwnd,cls,128)
         name = (title.value+" "+cls.value).lower()
-        if pid.value == os.getpid(): return kind == "click"
+        if pid.value == os.getpid(): return kind in ("click","browser")
         if any(word in name for word in ("consolewindowclass","cascadia_hosting_window_class","powershell","command prompt","registry editor","windows terminal")):
             return False
         return True
@@ -66,6 +66,16 @@ class Desktop:
             image=image.resize((image.width//2*2,image.height//2*2))
         stream=io.BytesIO(); image.save(stream,format="JPEG",quality=82)
         return stream.getvalue(), (w,h)
+    def browser(self,browser,url):
+        if browser == "chrome":
+            import subprocess
+            for folder in ("ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA"):
+                if not os.getenv(folder): continue
+                exe = Path(os.environ[folder]) / "Google/Chrome/Application/chrome.exe"
+                if exe.is_file():
+                    subprocess.Popen([str(exe),url],shell=False)
+                    return
+        os.startfile(url)
     def click(self,p,button,count): mouse.click(*p,clicks=count,interval=.10,button=button)
     def drag(self,a,b):
         mouse.moveTo(*a)
@@ -79,14 +89,16 @@ class Desktop:
 
 def discover():
     addresses=set()
+    preferred=None
     try:
         with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as s:
             s.connect(("192.0.2.1",9)) # Routing lookup, no data is sent.
-            addresses.add(s.getsockname()[0])
+            preferred=s.getsockname()[0]
+            addresses.add(preferred)
     except OSError: pass
     try: addresses.update(socket.gethostbyname_ex(socket.gethostname())[2])
     except OSError: pass
-    return sorted(a for a in addresses if local_ipv4(a))
+    return ranked_addresses(addresses,preferred)
 
 
 # The expanded panel echoes Skydive's pale-blue iPhone palette; the compact
@@ -359,7 +371,7 @@ class CompanionWindow:
         remember=self.remember_choice.get()
         duration=("Allow this paired iPhone to reconnect without another QR for up to 12 hours while the companion is open? Each session lasts up to 30 minutes. Stop on this PC revokes access." if remember else "Allow your paired iPhone to view and control this desktop for up to 30 minutes?")
         if not messagebox.askokcancel("Enable local PC control",
-            duration+" Your screen and phone microphone can be shared with OpenAI. Keep sensitive screens closed.",
+            duration+" Free mode processes voice and screen on iPhone. ChatGPT mode shares both with OpenAI. Keep sensitive screens closed.",
             parent=self.root):
             return
         try:

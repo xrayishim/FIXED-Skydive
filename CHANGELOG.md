@@ -1,3 +1,8 @@
+## 0.30.15 (build 92)
+- Add local PC voice control over the existing paired connection, including named clicks, scroll, web search and screen questions. Use the matching companion for browser commands.
+- Accept up to four steps separated by “then” and queue one follow-up. Cancel and stop clear pending work.
+- Prefer the routed private network adapter. Preserve existing cloud modes and pairing versions.
+
 ## 0.30.14 (build 91)
 - Recover a quiet, stable recognized command if background recognition fails to finalize; show progress and errors for direct commands.
 - Wait for a fresh screen before delivering input. Expand search-field recognition and skip AI for clear search steps.

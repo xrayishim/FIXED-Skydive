@@ -55,8 +55,8 @@ struct PhoneLevelCommand: Equatable {
     // nearest usual 1/16 level; zero and maximum must actually be reached.
     func volumeDirection(current: Double) -> Direction? {
         switch change {
-        case .up: current < 0.999 ? .up : nil
-        case .down: current > 0.001 ? .down : nil
+        case .up: return current < 0.999 ? Direction.up : nil
+        case .down: return current > 0.001 ? Direction.down : nil
         case let .set(percentage):
             let requested = Double(percentage)/100
             let tolerance = percentage == 0 || percentage == 100 ? 0.001 : 0.032

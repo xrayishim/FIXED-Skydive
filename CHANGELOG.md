@@ -2,6 +2,8 @@
 
 ## 0.30.9 (direct phone brightness and volume)
 
+- Build 86 fixes Swift return-type inference in the relative volume command parser.
+
 - Add explicit spoken brightness and media-volume commands for relative adjustments and percentage targets.
 - Brightness uses UIKit; volume uses the paired session's atomic volume-button taps and reads back the system output level. Volume percentages are approximate, and a failed or unchanged readback stops the sequence rather than guessing.
 - No Control Center navigation, virtual keyboard, additional permissions, new endpoints, or session restart. Retain the screenshot fix and existing PC behavior. Physical-device validation pending.

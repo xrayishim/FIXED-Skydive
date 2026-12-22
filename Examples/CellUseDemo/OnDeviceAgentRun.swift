@@ -37,6 +37,14 @@ final class OnDeviceAgentRun {
             configuration.maximumDecisionFrameAge = 10
             configuration.maximumDecisions = 4
         }
+        if demo == "AI" {
+            // Stays inside the roughly 30 seconds of ordinary background time.
+            configuration.initialDelay = 4
+            configuration.runTimeout = 29
+            configuration.decisionTimeout = 10
+            configuration.maximumDecisionFrameAge = 10
+            configuration.maximumDecisions = 6
+        }
         if extended { configuration.initialDelay = 60; configuration.runTimeout = 95 }
         self.demo = demo
         runtime = CellUseRuntime(runID: runID, session: session, agent: agent, configuration: configuration)

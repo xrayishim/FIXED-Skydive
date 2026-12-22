@@ -3,16 +3,19 @@ import CellUse
 
 struct GlidePanel: View {
     let model: ProbeModel
-    @State private var vision = false
+    @State private var mode = 0
+    private var vision: Bool { mode == 1 }
+    private var onDevice: Bool { mode == 2 }
     @State private var command = "Scroll down"
     @State private var key = ""
     @State private var confirm = false
     @FocusState private var editing: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Picker("Control mode", selection: $vision) {
-                Text("Local").tag(false)
-                Text("OpenAI Vision").tag(true)
+            Picker("Control mode", selection: $mode) {
+                Text("Commands").tag(0)
+                Text("OpenAI Vision").tag(1)
+                Text("On-device AI").tag(2)
             }.pickerStyle(.segmented)
             Text("What should I do?").font(.title2.bold())
             TextField("Type or dictate a command", text: $command, axis: .vertical)
@@ -22,6 +25,8 @@ struct GlidePanel: View {
                     .autocorrectionDisabled().textInputAutocapitalization(.never)
                     .textFieldStyle(.roundedBorder).privacySensitive().focused($editing)
                 Text("Up to 3 actions. Each step sends your command and a full screenshot to OpenAI. API charges apply. Use only non-sensitive test screens. Taps can miss.")
+            } else if onDevice {
+                Text("Up to 6 steps in about 25 seconds, using Apple's model on this phone. Use only non-sensitive screens. Taps can miss.")
             } else {
                 HStack {
                     ForEach(["Scroll down", "Tap General", "Type Hello"], id: \.self) { sample in
@@ -44,15 +49,15 @@ struct GlidePanel: View {
                 } label: {
                     Label("Start task", systemImage: "play.fill").frame(maxWidth: .infinity)
                 }.buttonStyle(.borderedProminent).controlSize(.large)
-                .disabled(!model.canArmControlDemo || (vision ? key.isEmpty || command.isEmpty : GlideCommand.local(command) == nil && LabelAgent.label(command) == nil))
+                .disabled(!model.canArmControlDemo || (vision ? key.isEmpty || command.isEmpty : onDevice ? command.isEmpty : GlideCommand.local(command) == nil && LabelAgent.label(command) == nil))
                 if !model.canArmControlDemo { Text("Return to phone setup to connect.").foregroundStyle(.secondary) }
             }
         }
         .font(.subheadline)
         .padding().background(.indigo.opacity(0.07), in: RoundedRectangle(cornerRadius: 22))
-        .confirmationDialog(vision ? "Send screenshots to OpenAI and allow up to 3 actions?" : "Allow one action in the next app?", isPresented: $confirm, titleVisibility: .visible) {
+        .confirmationDialog(vision ? "Send screenshots to OpenAI and allow up to 3 actions?" : onDevice ? "Allow up to 6 actions in the next app?" : "Allow one action in the next app?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Start and switch apps") {
-                model.armGlide(goal: command, key: vision ? key.trimmingCharacters(in: .whitespacesAndNewlines) : nil)
+                model.armGlide(goal: command, key: vision ? key.trimmingCharacters(in: .whitespacesAndNewlines) : nil, onDevice: onDevice)
                 key = ""
             }
         }

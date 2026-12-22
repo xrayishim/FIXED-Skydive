@@ -50,6 +50,8 @@ struct LocalScreen: Sendable {
             // Only choose a clearly visible keyboard action after our query
             // has appeared; do not click an arbitrary search result.
             guard labels.contains(where: { $0.text.lowercased().contains(query.lowercased()) && $0.y < 0.65 }) else { return nil }
+            let top = labels.indices.filter { labels[$0].y < 0.2 && labels[$0].x > 0.76 && labels[$0].text.lowercased() == "search" }
+            if top.count == 1 { return LocalVoiceDecision(operation:"tapLabel",target:top[0],x:0,y:0,reply:"") }
             let candidates = labels.indices.filter {
                 labels[$0].y > 0.77 && ["search","go"].contains(labels[$0].text.lowercased())
             }

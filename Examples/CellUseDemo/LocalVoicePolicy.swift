@@ -8,6 +8,9 @@ enum LocalVoiceRequest: Equatable {
     case navigate(String)
     case question(String)
     case likeCurrentVideo
+    case draft(String,String)
+    case sendDraft
+    case confirmDraft
 
     static let searchApps: [QuickLaunch] = [.safari,.chrome,.tiktok,.instagram,.youtube,.spotify,.reddit,.twitter]
     static func clean(_ input: String) -> String {
@@ -22,6 +25,18 @@ enum LocalVoiceRequest: Equatable {
         let text = clean(input)
         let lower = text.lowercased()
         guard !text.isEmpty, text.utf8.count <= 400 else { return nil }
+        let normalized = lower.trimmingCharacters(in:CharacterSet(charactersIn:".!?"))
+        if ["send","send it","click send","tap send","press send","send message","send the message"].contains(normalized) { return .sendDraft }
+        for prefix in ["send a message to ","send a text to ","message ","text "] where lower.hasPrefix(prefix) {
+            let rest = String(text.dropFirst(prefix.count))
+            if let split = rest.range(of:" saying ",options:.caseInsensitive) {
+                let name = String(rest[..<split.lowerBound]).trimmingCharacters(in:.whitespaces)
+                let body = String(rest[split.upperBound...]).trimmingCharacters(in:.whitespaces)
+                guard (1...40).contains(name.count), name.allSatisfy({$0.isLetter || $0 == " " || $0 == "-"}),
+                      LocalVoicePolicy.queryChunks(body) != nil else { return nil }
+                return .draft(name,body)
+            }
+        }
         // Search terms are copied only from the user's own utterance.
         // Limit commands to a single explicit search; not a model-written query.
         let appNames: [(String, QuickLaunch)] = [
@@ -43,15 +58,26 @@ enum LocalVoiceRequest: Equatable {
             return .search(query:value,app:app)
         }
         for (name,app) in appNames {
+            for prefix in ["search \(name) ", "search on \(name) "] where lower.hasPrefix(prefix) {
+                var rest = String(text.dropFirst(prefix.count))
+                if let extra = ["for ","up "].first(where:{rest.lowercased().hasPrefix($0)}) { rest = String(rest.dropFirst(extra.count)) }
+                return query(rest,app:app)
+            }
             for prefix in ["search \(name) for ","search on \(name) for ","open \(name) and search for ","open up \(name) and search for ","open \(name) then search for ","open \(name) and search up ","open up \(name) and search up "] {
                 if lower.hasPrefix(prefix) { return query(String(text.dropFirst(prefix.count)),app:app) }
             }
         }
         for prefix in ["search for ","search up ","look up ","find ","search ","google "] {
-            if lower.hasPrefix(prefix) { return query(String(text.dropFirst(prefix.count)),app:prefix == "google " ? .safari : nil) }
+            if lower.hasPrefix(prefix) {
+                let rest = String(text.dropFirst(prefix.count))
+                for (name,app) in appNames where rest.lowercased().hasSuffix(" on " + name) {
+                    return query(String(rest.dropLast(name.count+4)),app:app)
+                }
+                return query(rest,app:prefix == "google " ? .safari : nil)
+            }
         }
         let phrase = lower.trimmingCharacters(in:CharacterSet(charactersIn:".!?"))
-        if ["like this video","like the video","like this reel","like this tiktok","like this short"].contains(phrase) { return .likeCurrentVideo }
+        if ["like it","like this","like video","like this video","like the video","double tap","like that video","like this tik tok","like this reel","like this tiktok","like this short"].contains(phrase) { return .likeCurrentVideo }
         guard !LocalVoicePolicy.risky(text) else { return nil }
         if ["open ","tap ","show ","select ","click ","go to ","play ","scroll to "].contains(where:{lower.hasPrefix($0)}) {
             return .navigate(text)
@@ -104,6 +130,15 @@ enum FreeVoicePlan {
     static func parse(_ input: String) -> [Step]? {
         let clean = LocalVoiceRequest.clean(input)
         guard clean.utf8.count <= 400 else { return nil }
+        if clean.lowercased().hasPrefix("type ") || clean.lowercased().contains(" saying ") {
+            if case .draft(let name,let body)? = LocalVoiceRequest.parse(clean) {
+                return [Step(text:clean,command:nil,request:.draft(name,body))]
+            }
+            if case .edit(let action)? = FreeCommand.parse(clean) {
+                return [Step(text:clean,command:.edit(action),request:nil)]
+            }
+            return nil
+        }
         let parts = clean.replacingOccurrences(of: #"(?i)[, ]+(?:and )?then[ ,]+"#, with:"|", options:.regularExpression).components(separatedBy:"|")
         guard (1...4).contains(parts.count) else { return nil }
         var result: [Step] = []
@@ -120,7 +155,10 @@ enum FreeVoicePlan {
                     default: return nil
                     }
                 }
-                if case .likeCurrentVideo? = request { return nil }
+                switch request {
+                case .likeCurrentVideo?, .draft?, .sendDraft?, .confirmDraft?: return nil
+                default: break
+                }
             }
             result.append(Step(text:text,command:command,request:request))
         }

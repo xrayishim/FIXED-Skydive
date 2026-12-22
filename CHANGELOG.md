@@ -1,3 +1,8 @@
+## 0.30.16 (build 93)
+- End supported voice commands even with sustained media audio. Expose recognition and action status without storing transcripts.
+- Detect TikTok heart and search icons locally and recheck before tapping. Support “search for cats on TikTok”.
+- Add a Messages-only draft flow for exact visible names and single-line drafts. Require a fresh spoken yes within 12 seconds and recheck name, draft and arrow. No automatic retries.
+
 ## 0.30.15 (build 92)
 - Add local PC voice control over the existing paired connection, including named clicks, scroll, web search and screen questions. Use the matching companion for browser commands.
 - Accept up to four steps separated by “then” and queue one follow-up. Cancel and stop clear pending work.

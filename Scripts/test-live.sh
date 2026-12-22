@@ -114,6 +114,15 @@ precondition(LocalVoiceRequest.parse("search TikTok for cool recipes") == .searc
 precondition(LocalVoiceRequest.parse("open Google and search for sudoku.com") == .search(query:"sudoku.com",app:.safari))
 precondition(LocalVoiceRequest.parse("open the second video") == .navigate("open the second video"))
 precondition(LocalVoiceRequest.parse("solve it") == .question("solve it"))
+precondition(LocalVoiceRequest.parse("like it") == .likeCurrentVideo)
+precondition(LocalVoiceRequest.parse("search for cats on TikTok") == .search(query:"cats",app:.tiktok))
+precondition(LocalVoiceRequest.parse("search TikTok cats") == .search(query:"cats",app:.tiktok))
+precondition(LocalVoiceRequest.parse("send a message to Sam saying Hello") == .draft("Sam","Hello"))
+precondition(LocalVoiceRequest.parse("click send") == .sendDraft)
+precondition(!FreeVoicePlan.canQueue("click send"))
+precondition(!FreeCommandEndpoint.canRecover("yes"))
+precondition(!FreeCommandEndpoint.canRecover("send"))
+precondition(FreeVoicePlan.parse("open Chrome then send") == nil)
 precondition(LocalVoiceRequest.parse("like this video") == .likeCurrentVideo)
 precondition(LocalVoiceRequest.parse("like every video") == nil)
 precondition(FreeCommandEndpoint.canRecover("scroll down"))
@@ -508,3 +517,4 @@ print("Island routing, privacy, repeated answers, async storage, fast-path dispa
 SWIFT
 swiftc -swift-version 6 -I "$tmp" -L "$tmp" -lCellUse -Xlinker -rpath -Xlinker "$tmp" Examples/SharedBrand/SessionNote.swift Examples/CellUseDemo/{GlideAccount,AccountUsage,GlideCommands,FreeCommand,LocalVoicePolicy,BrowserLogin,ReplyPipeline}.swift "$tmp/main.swift" -o "$tmp/check"
 "$tmp/check" "$tmp/reply-store"
+bash Scripts/test-local-controls.sh

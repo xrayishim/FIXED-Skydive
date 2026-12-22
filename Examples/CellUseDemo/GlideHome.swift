@@ -320,6 +320,7 @@ struct GlideHome: View {
                     }.buttonStyle(.bordered).padding(.top,10)
                 }
                 if free.active {
+                    if !free.lastEvent.isEmpty { Text(free.lastEvent).font(.caption).foregroundStyle(.secondary) }
                     Label("Audio and AI processed on this iPhone",systemImage:"mic.fill")
                         .font(.footnote).foregroundStyle(ink.opacity(0.75)).padding(.top,18)
                 } else if live.streaming {

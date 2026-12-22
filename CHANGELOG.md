@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.30.10 (remember Windows PC)
+
+- Optional 12-hour local reconnect window, explicitly enabled on the visible Windows companion; QR secret is rotated on first successful connection.
+- Save only the rotated credential and pinned local address in the iPhone device-only Keychain. Start a new voice session without rescanning; each session still requires consent, a fresh lease, unlocked desktop, and a 30-minute maximum.
+- Phone Stop ends sharing, while Windows Stop/close revokes all access. No remote wake, lock-screen control, background service, durable PC credential, or public internet access. The original single-use QR workflow remains available.
+- Physical-device validation pending.
+
 ## 0.30.9 (direct phone brightness and volume)
 
 - Build 86 fixes Swift return-type inference in the relative volume command parser.

@@ -1,5 +1,5 @@
 import unittest
-from bridge import Bridge, Rejected, local_ipv4, pairing_string, ARM_SECONDS, LEASE_SECONDS
+from bridge import Bridge, Rejected, local_ipv4, pairing_string, ARM_SECONDS, LEASE_SECONDS, REMEMBER_SECONDS
 
 class Desktop:
     def __init__(self):
@@ -93,6 +93,72 @@ class BridgeTests(unittest.TestCase):
         self.arm()
         self.time+=ARM_SECONDS+1
         self.reject(403,self.bridge.check_token,self.auth)
+    def remembered(self):
+        b=self.bridge
+        b.arm(remember=True)
+        bootstrap="Bearer "+b.token
+        b.check_token(bootstrap)
+        first=b.start()
+        auth="Bearer "+first["reconnect_token"]
+        self.assertNotEqual(auth,bootstrap)
+        self.reject(401,b.check_token,bootstrap)
+        b.check_token(auth)
+        return auth,first["session"]
+
+    def test_remembered_pairing_reconnect_and_revoke(self):
+        b=self.bridge
+        auth,old=self.remembered()
+        self.reject(409,b.start)
+        b.stop_session(old)
+        self.assertIsNone(b.session)
+        self.assertEqual(b.arm_until,self.time+REMEMBER_SECONDS)
+        self.reject(409,b.check_session,old)
+        b.check_token(auth)
+        new=b.start()
+        self.assertNotIn("reconnect_token",new)
+        self.assertNotEqual(new["session"],old)
+        self.reject(425,b.screen)
+        self.reject(409,b.stop_session,old)
+        self.assertEqual(b.session,new["session"])
+        b.disarm()
+        self.reject(401,b.check_token,auth)
+
+    def test_remembered_session_and_window_expiry(self):
+        b=self.bridge
+        auth,old=self.remembered()
+        self.time+=LEASE_SECONDS+1
+        b.check_token(auth)
+        self.assertIsNone(b.session)
+        new=b.start()["session"]
+        # Keep the lease alive while the independent session timer expires.
+        for _ in range(ARM_SECONDS//30):
+            self.time+=30
+            b.tick()
+            if b.session:
+                b.check_session(new)
+        self.assertIsNone(b.session)
+        b.check_token(auth)
+        self.time=1000+REMEMBER_SECONDS
+        self.reject(403,b.check_token,auth)
+        self.assertFalse(b.remember)
+
+    def test_remembered_stale_input_and_locked_pc(self):
+        b=self.bridge
+        auth,old=self.remembered()
+        b.capture_ready_at=self.time
+        b.protected_area=(0,0,400,400)
+        frame=self.frame()
+        b.stop_session(old)
+        self.desktop.open=False
+        self.reject(403,b.start)
+        self.desktop.open=True
+        new=b.start()["session"]
+        self.reject(409,b.check_session,old)
+        self.reject(409,b.input,{"frame":frame,"kind":"key","key":"enter"})
+        self.desktop.open=False
+        self.reject(403,b.check_session,new)
+        self.reject(401,b.check_token,auth)
+
     def test_lock_screen(self):
         self.start()
         self.desktop.open=False

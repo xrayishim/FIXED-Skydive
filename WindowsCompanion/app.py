@@ -125,13 +125,15 @@ class CompanionWindow:
         self.selected = tk.StringVar(value=self.addresses[0] if self.addresses else "")
         self.bound_address = ""
         self.shown_token = None
+        self.shown_session = None
+        self.remember_choice = tk.BooleanVar(value=False)
         self.qr_photo = None
         self.state = "off"
         self.expanded = True
         self.closed = False
         self.center = self.root.winfo_screenwidth() / 2
         self.top = 18
-        self.size = (420, 364)
+        self.size = (420, 414)
         self.mask = IslandMask()
         self.controls = []
         self.timer_item = None
@@ -247,12 +249,12 @@ class CompanionWindow:
             self.round_rect(0,0,w-1,h-1,27,NAVY)
             self.orb(34,35,20,self.state=="active")
             self.text(64,14,"Skydive",15,"#edf6ff","bold")
-            status={"off":"PC control off","pair":"Waiting for iPhone","active":"Screen shared"}[self.state]
+            status={"off":"PC control off","pair":"Waiting for iPhone","ready":"Ready for iPhone","active":"Screen shared"}[self.state]
             self.text(64,35,status,12,"#a9c9ec")
             if self.state=="active":
                 self.timer_item=self.text(224,35,"",12,"#a9c9ec",anchor="center")
                 self.button(246,17,70,36,"Stop",self.stop,RED)
-            elif self.state=="pair":
+            elif self.state in ("pair","ready"):
                 self.button(246,17,70,36,"Stop",self.stop,RED)
             self.button(324,17,36,36,"⌄",lambda:self.toggle(True),"#284767",size=20)
             # Background and text can be dragged; buttons retain their own events.
@@ -263,7 +265,7 @@ class CompanionWindow:
             self.render_timer()
             return
 
-        self.size=(420,{"off":364,"pair":568,"active":326}[self.state])
+        self.size=(420,{"off":414,"pair":568,"ready":326,"active":326}[self.state])
         w,h=self.size
         self.position()
         self.round_rect(0,0,w-1,h-1,24,BG)
@@ -286,10 +288,15 @@ class CompanionWindow:
                     state="readonly" if self.addresses else "disabled",font=("Segoe UI",-16))
             self.canvas.create_window(32,190,window=combo,anchor="nw",width=355,height=36)
             self.controls.append(combo)
-            self.button(24,252,372,44,"Connect iPhone",self.arm)
+            remember=tk.Checkbutton(self.canvas,text="Remember my iPhone (12 hours)",variable=self.remember_choice,
+                bg=BG,fg=INK,activebackground=BG,selectcolor=CARD,
+                font=("Segoe UI",-14),anchor="w",cursor="hand2")
+            self.canvas.create_window(24,248,window=remember,anchor="nw",width=372,height=35)
+            self.controls.append(remember)
+            self.button(24,292,372,44,"Connect iPhone",self.arm)
             if not self.addresses:
                 self.controls[-1].configure(state="disabled")
-            self.text(24,311,"Your PC is not sharing its screen. Connect both\ndevices to the same private network.",12,MUTED,width=372)
+            self.text(24,350,"Your screen is not shared yet. Remembering is optional; keep the companion open on your private network.",12,MUTED,width=372)
         elif self.state=="pair":
             self.text(24,94,"Scan to pair",24,INK,"bold")
             self.text(24,129,"On your iPhone, open Skydive → Control Windows PC.",13,MUTED,width=380)
@@ -299,6 +306,15 @@ class CompanionWindow:
             self.text(24,445,"Keep the code private. It grants PC access.",12,MUTED)
             self.button(24,471,372,38,"Copy pairing code",self.copy_code,CARD,BLUE)
             self.button(24,514,372,40,"Cancel pairing",self.stop,RED)
+        elif self.state=="ready":
+            self.text(24,94,"Ready for your iPhone",24,INK,"bold")
+            self.text(24,129,"Connect from Skydive without scanning again.",13,MUTED,width=375)
+            self.round_rect(20,160,380,64,16,CARD)
+            self.text(34,173,"NOT SHARING",11,GREEN,"bold")
+            self.text(34,194,"Reconnect window",15,INK,"bold")
+            self.timer_item=self.text(382,190,"",18,INK,"bold",anchor="e")
+            self.button(24,238,372,44,"Turn off & forget iPhone",self.stop,RED)
+            self.text(24,293,"Keep this window open. Stop revokes access.",12,MUTED,width=375)
         else:
             self.text(24,94,"PC control active",24,INK,"bold")
             self.text(24,129,"Your screen is available to the paired iPhone.",13,MUTED)
@@ -313,8 +329,10 @@ class CompanionWindow:
 
     def render_timer(self):
         if self.timer_item is not None:
-            remaining=max(0,int(self.bridge.arm_until-self.bridge.now()))
-            self.canvas.itemconfigure(self.timer_item,text=f"{remaining//60:02d}:{remaining%60:02d}")
+            deadline=self.bridge.session_until if self.state=="active" else self.bridge.arm_until
+            remaining=max(0,int(deadline-self.bridge.now()))
+            value=f"{remaining//60:02d}:{remaining%60:02d}" if self.state=="active" else f"{remaining//3600:d}h {(remaining%3600)//60:02d}m"
+            self.canvas.itemconfigure(self.timer_item,text=value)
 
     def cleanup_server(self):
         if self.server:
@@ -329,6 +347,7 @@ class CompanionWindow:
         self.bridge.disarm()
         self.clear_clipboard()
         self.shown_token=None
+        self.shown_session=None
         self.qr_photo=None
         self.state="off"
         # Keep idle capsule visible after a session is stopped.
@@ -337,8 +356,10 @@ class CompanionWindow:
     def arm(self):
         if self.state!="off":
             return
+        remember=self.remember_choice.get()
+        duration=("Allow this paired iPhone to reconnect without another QR for up to 12 hours while the companion is open? Each session lasts up to 30 minutes. Stop on this PC revokes access." if remember else "Allow your paired iPhone to view and control this desktop for up to 30 minutes?")
         if not messagebox.askokcancel("Enable local PC control",
-            "Allow your paired iPhone to view and control this desktop for up to 30 minutes? Your screen and phone microphone can be shared with OpenAI. Keep sensitive screens closed.",
+            duration+" Your screen and phone microphone can be shared with OpenAI. Keep sensitive screens closed.",
             parent=self.root):
             return
         try:
@@ -352,9 +373,9 @@ class CompanionWindow:
             self.server.tls_context=ctx
             threading.Thread(target=self.server.serve_forever,daemon=True).start()
             self.bound_address=address
-            self.bridge.arm()
+            self.bridge.arm(remember=remember)
             qr=qrcode.QRCode(box_size=1,border=4)
-            qr.add_data(pairing_string(address,self.fingerprint,self.bridge.token))
+            qr.add_data(pairing_string(address,self.fingerprint,self.bridge.token,remember))
             qr.make(fit=True)
             # Integer modules, quiet zone intact. Never resample the QR.
             qr.box_size=max(1,254//(qr.modules_count+8))
@@ -376,7 +397,7 @@ class CompanionWindow:
             if not self.shown_token or self.bridge.paired or self.bridge.now()>=self.bridge.arm_until:
                 return
             self.root.clipboard_clear()
-            self.root.clipboard_append(pairing_string(self.bound_address,self.fingerprint,self.shown_token))
+            self.root.clipboard_append(pairing_string(self.bound_address,self.fingerprint,self.shown_token,self.bridge.remember))
         # The button itself provides local confirmation without extra clutter.
         for button in self.controls:
             if isinstance(button,tk.Button) and button.cget("text")=="Copy pairing code":
@@ -389,19 +410,31 @@ class CompanionWindow:
             self.bridge.tick()
             now=self.bridge.now()
             self.bridge.protected_area=self.mask.area(now)
-            if self.bridge.session and self.state=="pair":
-                # Remove the QR before the initial screen can be captured.
+            if self.bridge.session and self.bridge.session!=self.shown_session:
+                # Remove the QR (and its old clipboard token) before capture,
+                # including if a reconnect arrives between two UI ticks.
                 self.shown_token=None
                 self.qr_photo=None
                 self.clear_clipboard()
+                self.shown_session=self.bridge.session
                 self.state="active"
                 self.expanded=False
                 self.draw()
                 self.root.update_idletasks()
                 self.bridge.capture_ready_at=self.bridge.now()+.55
-            elif self.state!="off" and (now>=self.bridge.arm_until or
-                    self.bridge.stop_flag.is_set() or
-                    (self.state=="active" and not self.bridge.session)):
+            elif self.state!="off" and (now>=self.bridge.arm_until or self.bridge.stop_flag.is_set()):
+                self.stop()
+            elif self.state in ("pair","active") and not self.bridge.session and self.bridge.paired and self.bridge.remember:
+                # A very short first session might finish before the QR was
+                # painted away. Always clear it before returning to ready.
+                self.shown_token=None
+                self.shown_session=None
+                self.qr_photo=None
+                self.clear_clipboard()
+                self.state="ready"
+                self.expanded=False
+                self.draw()
+            elif self.state=="active" and not self.bridge.session:
                 self.stop()
             if int(now)!=self.last_second:
                 self.last_second=int(now)

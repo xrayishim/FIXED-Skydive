@@ -65,6 +65,39 @@ class WindowsUISmoke(unittest.TestCase):
         finally:
             root.destroy()
 
+    def test_remembered_ready_then_reconnect(self):
+        import tkinter as tk
+        from unittest.mock import patch
+        from app import CompanionWindow
+        try:
+            root=tk.Tk()
+        except tk.TclError:
+            self.skipTest("No interactive Tk desktop on runner")
+        try:
+            with patch("app.discover",return_value=["192.168.1.2"]):
+                view=CompanionWindow(root)
+            view.bridge.arm(remember=True)
+            view.state="pair"
+            with patch.object(view.bridge.desktop,"unlocked",return_value=True):
+                first=view.bridge.start()["session"]
+                view.update()
+                self.assertEqual(view.state,"active")
+                view.bridge.stop_session(first)
+                view.update()
+                self.assertEqual(view.state,"ready")
+                self.assertFalse(view.expanded)
+                view.toggle(True)
+                self.assertEqual(view.size,(420,326))
+                second=view.bridge.start()["session"]
+                view.update()
+                self.assertEqual(view.state,"active")
+                self.assertEqual(view.shown_session,second)
+            view.stop()
+            self.assertEqual(view.state,"off")
+            self.assertFalse(view.bridge.remember)
+        finally:
+            root.destroy()
+
 
 if __name__=="__main__":
     unittest.main()

@@ -3,7 +3,7 @@ import Foundation
 import Security
 import UIKit
 
-struct PCPairing: Decodable, Sendable {
+struct PCPairing: Codable, Sendable {
     let v: Int
     let host: String
     let port: Int
@@ -16,11 +16,18 @@ struct PCPairing: Decodable, Sendable {
         var encoded = String(code.dropFirst(prefix.count)).replacingOccurrences(of:"-",with:"+").replacingOccurrences(of:"_",with:"/")
         encoded += String(repeating:"=",count:(4-encoded.count%4)%4)
         guard let data = Data(base64Encoded:encoded), let pair = try? JSONDecoder().decode(Self.self,from:data),
-              pair.v == 1, pair.port == 8765, Self.privateAddress(pair.host),
-              pair.pin.count == 64, pair.pin.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-              pair.token.count == 43, pair.token.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 })
-        else { throw GlideError("Invalid local PC pairing code.") }
+              pair.valid else { throw GlideError("Invalid local PC pairing code.") }
         return pair
+    }
+
+    var valid: Bool {
+        (v == 1 || v == 2) && port == 8765 && Self.privateAddress(host) &&
+        pin.count == 64 && pin.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) &&
+        Self.validToken(token)
+    }
+
+    static func validToken(_ token: String) -> Bool {
+        token.count == 43 && token.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 }
     }
 
     private static func privateAddress(_ value: String) -> Bool {
@@ -29,6 +36,41 @@ struct PCPairing: Decodable, Sendable {
         guard parts.count == 4, ip.count == 4,
               ip.map({ String($0) }).joined(separator:".") == value else { return false }
         return ip[0] == 10 || (ip[0] == 192 && ip[1] == 168) || (ip[0] == 172 && (16...31).contains(ip[1]))
+    }
+}
+
+// Only the rotated reconnect credential is saved, never the QR bootstrap
+// secret. Device-only, unlocked Keychain storage; no backup or cloud sync.
+struct PCPairingVault {
+    private var query: [String:Any] {
+        [kSecClass as String:kSecClassGenericPassword,
+         kSecAttrService as String:(Bundle.main.bundleIdentifier ?? "Glide") + ".pc-pairing",
+         kSecAttrAccount as String:"remembered-pc"]
+    }
+    func read() -> PCPairing? {
+        var q = query
+        q[kSecReturnData as String] = true
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary,&item) == errSecSuccess,
+              let data = item as? Data, let pair = try? JSONDecoder().decode(PCPairing.self,from:data),
+              pair.v == 2, pair.valid else { return nil }
+        return pair
+    }
+    func write(_ pair: PCPairing) throws {
+        guard pair.v == 2, pair.valid else { throw GlideError("Invalid reconnect credential.") }
+        let attributes: [String:Any] = [kSecValueData as String:try JSONEncoder().encode(pair),
+            kSecAttrAccessible as String:kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        var status = SecItemUpdate(query as CFDictionary,attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(query.merging(attributes) { _,v in v } as CFDictionary,nil)
+        }
+        guard status == errSecSuccess else { throw GlideError("Could not remember this PC. Unlock your iPhone and pair again.") }
+    }
+    func clear() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw GlideError("Could not forget this PC. Unlock your iPhone and try again.")
+        }
     }
 }
 
@@ -64,9 +106,11 @@ struct PCFrame {
     private let pairing: PCPairing
     private let http: URLSession
     private var lease: String?
+    private var token: String
     private var stopped = false
     init(_ pairing: PCPairing) {
         self.pairing = pairing
+        self.token = pairing.token
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 5
         config.timeoutIntervalForResource = 7
@@ -81,7 +125,7 @@ struct PCFrame {
         guard let url = components.url else { throw GlideError("Local PC address invalid.") }
         var r = URLRequest(url:url)
         r.httpMethod = values == nil ? "GET" : "POST"
-        r.setValue("Bearer " + pairing.token,forHTTPHeaderField:"Authorization")
+        r.setValue("Bearer " + token,forHTTPHeaderField:"Authorization")
         if let lease { r.setValue(lease,forHTTPHeaderField:"X-Skydive-Session") }
         if let values {
             r.httpBody = try JSONSerialization.data(withJSONObject:values)
@@ -93,10 +137,21 @@ struct PCFrame {
     }
     func start() async throws {
         let (data,h) = try await request("start",values:[:])
+        if h.statusCode == 401 { throw GlideError("PC pairing expired or was revoked. Pair again on the PC.") }
         guard h.statusCode == 200, let json = try JSONSerialization.jsonObject(with:data) as? [String:Any],
-              let id = json["session"] as? String, id.count == 32 else { throw GlideError("PC not armed or already in use. Check the companion.") }
-        guard !stopped else { throw CancellationError() }
+              let id = json["session"] as? String, id.count == 32 else {
+            throw GlideError("PC not available: check that it is awake, unlocked, and not already in use.")
+        }
         lease = id
+        if pairing.v == 2, let reconnect = json["reconnect_token"] as? String {
+            guard PCPairing.validToken(reconnect), reconnect != pairing.token else {
+                throw GlideError("Invalid reconnect credential.")
+            }
+            token = reconnect
+            guard !stopped else { throw CancellationError() }
+            try PCPairingVault().write(PCPairing(v:2,host:pairing.host,port:pairing.port,pin:pairing.pin,token:reconnect))
+        }
+        guard !stopped else { throw CancellationError() }
     }
     func frame() async throws -> PCFrame? {
         let (data,h) = try await request("frame")
@@ -115,8 +170,9 @@ struct PCFrame {
     }
     func stop() async {
         stopped = true
-        // The companion accepts an authenticated stop even before the lease arrives.
-        _ = try? await request("stop",values:[:])
+        // Reconnect mode requires the exact lease, so a delayed Stop cannot
+        // stop a later connection. Legacy one-shot peers accept an early stop.
+        if pairing.v == 1 || lease != nil { _ = try? await request("stop",values:[:]) }
         lease = nil
         http.invalidateAndCancel()
     }

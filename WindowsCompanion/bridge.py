@@ -17,6 +17,7 @@ PORT = 8765
 MAX_BODY = 8192
 LEASE_SECONDS = 60
 ARM_SECONDS = 30 * 60
+REMEMBER_SECONDS = 12 * 60 * 60
 FRAME_SECONDS = 3
 KEYS = {"enter", "return", "esc", "escape", "tab", "backspace", "space", "up",
         "down", "left", "right", "home", "end", "pageup", "pagedown", "win"}
@@ -36,6 +37,8 @@ class Bridge:
         self.lock = threading.RLock()
         self.token = secrets.token_urlsafe(32)
         self.arm_until = 0
+        self.session_until = 0
+        self.remember = False
         self.session = None
         self.last_seen = 0
         self.frame = None
@@ -46,10 +49,12 @@ class Bridge:
         self.protected_area = None
         self.stop_flag = threading.Event()
 
-    def arm(self):
+    def arm(self, remember=False):
         with self.lock:
             self.token = secrets.token_urlsafe(32)
             self.arm_until = self.now() + ARM_SECONDS
+            self.session_until = 0
+            self.remember = remember
             self.session = None
             self.frame = None
             self.paired = False
@@ -60,15 +65,31 @@ class Bridge:
         self.stop_flag.set()
         with self.lock:
             self.arm_until = 0
+            self.session_until = 0
+            self.remember = False
             self.session = None
             self.frame = None
             self.paired = False
+            self.capture_ready_at = float("inf")
             self.token = secrets.token_urlsafe(32)
 
-    def tick(self):
-        if self.arm_until and (self.now() >= self.arm_until or
-                               (self.session and self.now() - self.last_seen > LEASE_SECONDS)):
+    def end_session(self):
+        # Phone stop/lease expiry ends sharing, not the explicitly authorized
+        # reconnect window. Local Stop and unexpected desktop errors revoke all.
+        if not self.remember or not self.paired:
             self.disarm()
+            return
+        self.session = None
+        self.session_until = 0
+        self.frame = None
+        self.capture_ready_at = float("inf")
+
+    def tick(self):
+        now = self.now()
+        if self.arm_until and now >= self.arm_until:
+            self.disarm()
+        elif self.session and (now >= self.session_until or now - self.last_seen > LEASE_SECONDS):
+            self.end_session()
 
     def check_token(self, auth):
         if not isinstance(auth, str) or not hmac.compare_digest(auth, "Bearer " + self.token):
@@ -82,20 +103,34 @@ class Bridge:
             raise Rejected(409)
         self.last_seen = self.now()
         if not self.desktop.unlocked():
-            self.session = self.frame = None
+            self.disarm()
             raise Rejected(403)
 
     def start(self):
-        if self.session or self.paired:
+        if self.session or (self.paired and not self.remember):
             raise Rejected(409)
         if not self.desktop.unlocked():
             raise Rejected(403)
         self.session = uuid.uuid4().hex
         self.last_seen = self.now()
         self.frame = None
-        # GUI must first erase pairing QR before any frame can leave PC.
+        self.capture_ready_at = float("inf")
+        response = {"session": self.session}
+        # Exchange the single-use QR secret for a different, high-entropy
+        # reconnect credential over the already pinned TLS connection.
+        if self.remember and not self.paired:
+            self.token = secrets.token_urlsafe(32)
+            self.arm_until = self.now() + REMEMBER_SECONDS
+            response["reconnect_token"] = self.token
+        self.session_until = min(self.arm_until, self.now() + ARM_SECONDS)
         self.paired = True
-        return {"session": self.session}
+        return response
+
+    def stop_session(self, session):
+        if self.remember:
+            # Old/in-flight stops must not terminate a later session.
+            self.check_session(session)
+        self.end_session()
 
     def screen(self):
         if self.now() < self.capture_ready_at or self.protected_area is None:
@@ -198,8 +233,8 @@ def make_certificate(address, folder):
     return ctx, fingerprint
 
 
-def pairing_string(address, fingerprint, token):
-    raw = json.dumps({"v":1,"host":address,"port":PORT,"pin":fingerprint,"token":token},separators=(",",":")).encode()
+def pairing_string(address, fingerprint, token, remember=False):
+    raw = json.dumps({"v":2 if remember else 1,"host":address,"port":PORT,"pin":fingerprint,"token":token},separators=(",",":")).encode()
     return "skydivepc:" + base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
@@ -278,7 +313,7 @@ def handler_for(bridge):
                     if path == "/v1/start":
                         response = bridge.start()
                     elif path == "/v1/stop":
-                        bridge.disarm()
+                        bridge.stop_session(self.headers.get("X-Skydive-Session"))
                         response = {"ok": True}
                     else:
                         bridge.check_session(self.headers.get("X-Skydive-Session"))

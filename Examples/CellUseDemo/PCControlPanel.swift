@@ -8,6 +8,8 @@ struct PCControlPanel: View {
     @State private var session = PCVoiceSession()
     @State private var pairing: PCPairing?
     @State private var scanning = false
+    @State private var remembered = false
+    @State private var loaded = false
     @State private var code = ""
     @State private var problem = ""
     @State private var consent = false
@@ -17,8 +19,21 @@ struct PCControlPanel: View {
     private func pair(_ value: String) {
         do {
             pairing = try PCPairing.parse(value.trimmingCharacters(in:.whitespacesAndNewlines))
+            remembered = false
             code = ""; problem = ""; scanning = false
         } catch { problem = error.localizedDescription; scanning = false }
+    }
+
+    private func restoreRemembered() {
+        pairing = PCPairingVault().read()
+        remembered = pairing != nil
+    }
+
+    private func forget() {
+        do {
+            try PCPairingVault().clear()
+            pairing = nil; remembered = false; problem = ""
+        } catch { problem = error.localizedDescription }
     }
 
     var body: some View {
@@ -38,22 +53,27 @@ struct PCControlPanel: View {
                     if session.active {
                         Label("Sharing PC screen and iPhone microphone with OpenAI",systemImage:"mic.fill")
                             .font(.subheadline).foregroundStyle(.secondary)
-                        Button(role:.destructive) { session.stop(); pairing = nil } label: {
+                        Button(role:.destructive) { session.stop(); restoreRemembered() } label: {
                             Label("Stop PC session",systemImage:"stop.fill").frame(maxWidth:.infinity)
                         }.buttonStyle(.borderedProminent).tint(.red).controlSize(.large)
                     } else {
                         if session.status != "Pair a PC to begin." {
                             Text(session.status).font(.subheadline).foregroundStyle(.secondary)
                         }
-                        Text("1. Open Skydive PC Companion on your Windows PC.\n2. Connect both devices to the same Wi-Fi and arm local control.\n3. Scan the pairing QR code below.")
+                        Text(remembered ? "Leave the PC companion open and connect to the same private Wi-Fi. Your saved PC is available until its reconnect window expires or you turn it off." : "Open Skydive PC Companion on Windows. Enable Remember my iPhone for QR-free reconnects, then scan its pairing code. Both devices must be on the same private Wi-Fi.")
                             .font(.body).foregroundStyle(.secondary)
                         if let pairing {
-                            Label("PC paired • \\(pairing.host)",systemImage:"checkmark.circle.fill")
+                            Label(remembered ? "Remembered PC • \(pairing.host)" : "PC paired • \(pairing.host)",systemImage:"checkmark.circle.fill")
                                 .foregroundStyle(.green)
                             Button { consent = true } label: {
-                                Label("Start PC voice session",systemImage:"waveform").frame(maxWidth:.infinity)
+                                Label(remembered ? "Connect to my PC" : "Start PC voice session",systemImage:"waveform").frame(maxWidth:.infinity)
                             }.buttonStyle(.borderedProminent).controlSize(.large)
-                            Button("Scan a different PC") { self.pairing = nil }
+                            if remembered {
+                                Button("Forget PC on this iPhone",role:.destructive) { forget() }
+                                Text("To revoke access immediately, select Stop on the Windows companion.").font(.footnote).foregroundStyle(.secondary)
+                            } else {
+                                Button("Scan a different PC") { self.pairing = nil }
+                            }
                         } else {
                             Button {
                                 Task { @MainActor in
@@ -76,7 +96,7 @@ struct PCControlPanel: View {
                         }
                         if !problem.isEmpty { Text(problem).font(.footnote).foregroundStyle(.red) }
                     }
-                    Text("Keep the companion open and this screen in the foreground. Stop control on either device. No PC access is available over the public internet.")
+                    Text("Keep the companion open and this screen in the foreground. In remembered mode, stopping on your iPhone ends sharing; Stop on Windows turns off access. No public internet access.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }.padding(22)
             }
@@ -99,10 +119,11 @@ struct PCControlPanel: View {
             } message: {
                 Text("Your PC screen and iPhone microphone will stream to OpenAI until you stop. Close private documents and sensitive apps first. The companion lets this session control your unlocked PC.")
             }
+            .onAppear { if !loaded { loaded = true; restoreRemembered() } }
             .onChange(of:phase) { _, value in
-                if value == .background && session.active { session.stop("Stopped when Skydive left the foreground."); pairing = nil }
+                if value == .background && session.active { session.stop("Stopped when Skydive left the foreground."); restoreRemembered() }
             }
-            .onChange(of:session.active) { was, now in if was && !now { pairing = nil } }
+            .onChange(of:session.active) { was, now in if was && !now { restoreRemembered() } }
             .onDisappear { session.stop(); pairing = nil; code = "" }
         }
     }

@@ -61,6 +61,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private(set) var active = false
     private(set) var connected = false
     private(set) var message = ""
+    private(set) var reviewMessage: String?
     private(set) var note: SessionNote?
     private var lastHelp: (text:String, time:Double)?
     private var lastServerReplyAt = -Double.infinity
@@ -68,7 +69,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
     private var acceptingNotesSince = Double.infinity
 
     private func display(_ next: SessionNote?, arrival: Double? = nil) {
-        guard streaming else { return }
+        guard streaming, reviewMessage == nil || arrival == nil else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if ReplyPipeline.shouldIgnoreDisplay(
             incoming:next,
@@ -106,7 +107,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         diagnostics.record(.feedback,.processed,since:start,arrival:arrival,
             notice:next.flatMap { GlideReport.Notice(rawValue:$0.kind.rawValue) } ?? .cleared,
             islandRequested:islandRequested)
-        guard let next else { return }
+        guard let next, reviewMessage == nil else { return }
         let lifetime: Int = switch next.kind {
         case .reply: 24
         case .done, .help: 18
@@ -232,6 +233,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         guard connected, !leftApp, !armed, !model.backgrounded,
               let device, model.session?.id == device.id else { return }
         transition = UUID()
+        feedback = NavigationFeedback()
+        cursor = GlideCursor(width:cursor.width,height:cursor.height)
         needsUnmute = false
         paused = false
         armed = true
@@ -354,6 +357,49 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         stop("The microphone stopped sending audio. Start a new session to retry.", .connectionFailed)
     }
 
+    // A local manual handoff or a declined provider confirmation suspends
+    // remote input only. It never signals approval or closes the voice peer.
+    // The already-consented screen and microphone keep streaming.
+    private func holdForReview(_ instructions: String) {
+        guard streaming, reviewMessage == nil else { return }
+        launcher.cancelLaunch()
+        cancelContact()
+        transition = UUID()
+        feedback = NavigationFeedback()
+        cursor = GlideCursor(width:cursor.width,height:cursor.height)
+        frameGate.signal()
+        reviewMessage = instructions + " Screen and microphone remain shared."
+        lastServerReplyAt = -Double.infinity
+        lastHelp = nil
+        noteExpiry?.cancel()
+        note = nil
+        display(SessionNote(.help,instructions))
+    }
+
+    func resumeReview(_ model: ProbeModel) {
+        guard reviewMessage != nil, streaming, !leftApp, !model.backgrounded,
+              !checking, let device, model.session?.id == device.id else { return }
+        // This resumes generic control only; no old action is approved or replayed.
+        transition = UUID()
+        cancelContact()
+        feedback = NavigationFeedback()
+        cursor = GlideCursor(width:cursor.width,height:cursor.height)
+        shareAfter = Date()
+        frameTime = .distantPast
+        clearNotes()
+        acceptingNotesSince = ProcessInfo.processInfo.systemUptime
+        reviewMessage = nil
+        issue = nil
+        frameGate.signal()
+        activity.update(audioReady ? .sharing : .ready)
+        message = "Listening for a new request."
+    }
+
+    private func acceptsRemoteInput(arrival: Double) -> Bool {
+        MessageReviewHandoff.shouldAcceptInput(sharing:streaming,reviewHeld:reviewMessage != nil,
+                                              arrival:arrival,armedAt:acceptingNotesSince)
+    }
+
     func pause() {
         guard streaming else { return }
         launcher.cancelLaunch()
@@ -413,7 +459,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         if let usageAccount { diagnostics.measureEnd(usageAccount) }
         needsUnmute = false
         active = false; connected = false; generation = UUID()
-        armed = false; paused = false
+        armed = false; paused = false; reviewMessage = nil
         audioMonitor?.cancel(); audioMonitor = nil; audioReady = false
         microphone?.isEnabled = false; microphone = nil
         transition = UUID()
@@ -451,7 +497,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         origin = ProcessInfo.processInfo.systemUptime
         failedInputs = 0; frameTime = .distantPast; lastAction = .distantPast
         failedLaunches.removeAll()
-        leftApp = false; checking = false; inputs = 0; receipts.removeAll()
+        leftApp = false; checking = false; reviewMessage = nil; inputs = 0; receipts.removeAll()
         originalSize = CGSize(width:frame.image.width,height:frame.image.height)
         cursor = GlideCursor(width:720,height:2*Int((360*originalSize.height/originalSize.width).rounded()))
         let id = generation
@@ -567,7 +613,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     background: streaming && leftApp == model.backgrounded && Date() > shareAfter,
                     inputReady: model.inputReady,
                     freshFrame: frame.map { valid($0) && $0.metadata.receivedAt > shareAfter } ?? false)
-                if streaming && leftApp == model.backgrounded && Date() > shareAfter {
+                if streaming && reviewMessage == nil && leftApp == model.backgrounded && Date() > shareAfter {
                     let reason: ControlIssue?
                     if quietInput { reason = .silent }
                     else if checking { reason = .safety }
@@ -666,7 +712,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         switch feedback {
         case .ignore: return
         case .label(let progress):
-            if !checking, arrival >= acceptingNotesSince { display(progress,arrival:arrival) }
+            if !checking, acceptsRemoteInput(arrival:arrival) { display(progress,arrival:arrival) }
         case .inkBatch(let commands):
             diagnostics.batch()
             var results = [[String:Any]]()
@@ -678,7 +724,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 ReplyInbox.shared.receive(SavedReply(id:UUID(),date:Date(),note:reply))
             }
             defer { flushReply() }
-            let allowed = streaming && arrival >= acceptingNotesSince
+            let allowed = acceptsRemoteInput(arrival:arrival)
             for (index,cmd) in commands.enumerated() {
                 if let result = receipts[cmd.id] { results.append(result); continue }
                 let began = ProcessInfo.processInfo.systemUptime
@@ -737,7 +783,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         failure = .invalidEvent
         guard let event = try JSONSerialization.jsonObject(with:bytes) as? [String:Any] else { return }
         if let progress = SessionNote.label(event) {
-            if !checking, arrival >= acceptingNotesSince { display(progress,arrival:arrival) }
+            if !checking, acceptsRemoteInput(arrival:arrival) { display(progress,arrival:arrival) }
             return
         }
         switch event["type"] as? String {
@@ -757,16 +803,43 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         }
         var results = [[String:Any]]()
         let updates = (event["updates"] as? [[String:Any]] ?? []).filter { $0["op"] as? String == "ready" }
-        // A review marker is a terminal local handoff, not a confirmation receipt.
-        // Reject all input in that batch, even commands queued BEFORE the marker.
-        // Stop tears down the data channel and media; no queued tap is replayed.
-        if let review = MessageReviewHandoff.requested(in:updates) {
-            guard streaming, arrival >= acceptingNotesSince else { return }
-            diagnostics.record(.confirm,.ended,since:ProcessInfo.processInfo.systemUptime,arrival:arrival)
-            if leftApp, let notice = SessionNote(.help,review.instructions) {
-                deliverFallbackNotification(notice,hidden:false)
+        // Priority fence: never run any input from a batch that requests
+        // provider confirmation or manual review, even if input precedes it.
+        // A mandatory provider confirmation is declined (failed receipt), not
+        // approved. The voice peer stays connected; the user can finish directly.
+        let providerConfirmation = MessageReviewHandoff.includesProviderConfirmation(updates)
+        let review = MessageReviewHandoff.requested(in:updates)
+        if providerConfirmation || review != nil {
+            let newlyHeld = acceptsRemoteInput(arrival:arrival) && updates.contains { item in
+                guard let id = item["command_id"] as? String, receipts[id] == nil,
+                      let body = item["command"] as? [String:Any] else { return false }
+                return body["type"] as? String == "computer.confirm" || MessageReviewHandoff.parse(body) != nil
             }
-            stop(review.instructions,.confirmation)
+            if newlyHeld {
+                let instructions = providerConfirmation
+                    ? "Service confirmation required. Finish manually if correct, then return to Skydive to resume control. The request was not approved."
+                    : (review?.instructions ?? "Manual review requested. Return to Skydive to resume control.")
+                diagnostics.record(.confirm,.paused,since:ProcessInfo.processInfo.systemUptime,arrival:arrival)
+                holdForReview(instructions)
+            }
+            for item in updates {
+                guard let id = item["command_id"] as? String, !id.isEmpty,
+                      let body = item["command"] as? [String:Any] else { throw GlideError("Invalid command.") }
+                // Even a malformed/reused ID may never echo an earlier
+                // success receipt as approval of a provider confirmation.
+                if body["type"] as? String != "computer.confirm", let result = receipts[id] {
+                    results.append(result); continue
+                }
+                // Only a local marker can be acknowledged as a handled notification.
+                // Do not ever signal success for computer.confirm.
+                let handled = newlyHeld && !providerConfirmation && MessageReviewHandoff.parse(body) != nil
+                var result: [String:Any] = ["command_id":id,"status":handled ? "succeeded" : "failed",
+                    "timestamp":Int((ProcessInfo.processInfo.systemUptime-origin)*1e6)]
+                if !handled { result["code"] = "execution_failed" }
+                receipts[id] = result
+                results.append(result)
+            }
+            try sendCommandResults(results)
             return
         }
         var batchReply: SessionNote?
@@ -792,7 +865,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             // Text replies never enter the touch or keyboard decoder.
             if kind == "computer.ink" || kind == "computer.annotations.clear" {
                 let reply = SessionNote.ink(body)
-                let allowed = streaming && arrival >= acceptingNotesSince
+                let allowed = acceptsRemoteInput(arrival:arrival)
                 let handled = allowed && (reply != nil || kind == "computer.annotations.clear")
                 if handled {
                     if let reply {
@@ -820,16 +893,20 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 continue
             }
             if kind == "computer.confirm" {
-                diagnostics.record(actionKind,.ended,since:began)
+                // The ordered batch fence above handles every confirmation.
+                // Unexpected protocol state must never approve one.
                 failure = .confirmation
-                let instructions = "Control stopped for review. Check the current screen before finishing the requested action yourself."
-                if leftApp, streaming, let notice = SessionNote(.help,instructions) {
-                    deliverFallbackNotification(notice,hidden:false)
-                }
-                throw GlideError(instructions) }
+                throw GlideError("Service confirmation was not approved.")
+            }
             if kind == "computer.hangup" {
-                diagnostics.record(actionKind,.ended,since:began)
-                stop("Voice assistant ended the call.", .hangup); return
+                if acceptsRemoteInput(arrival:arrival) {
+                    diagnostics.record(actionKind,.ended,since:began)
+                    stop("Voice assistant ended the call.", .hangup); return
+                }
+                // No stale or queued hangup may tear down a review hold.
+                let result: [String:Any] = ["command_id":id,"status":"failed","code":"execution_failed",
+                    "timestamp":Int((ProcessInfo.processInfo.systemUptime-origin)*1e6)]
+                receipts[id] = result; results.append(result); continue
             }
             var linkPath: GlideReport.LinkPath?
             var pickupMs: Int?
@@ -846,7 +923,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             var receipt: [String:Any] = ["command_id":id,"status":"succeeded"]
             do {
                 let current = transition
-                guard streaming, leftApp == model.backgrounded,
+                guard acceptsRemoteInput(arrival:arrival), leftApp == model.backgrounded,
                       launch != nil || GlideCursor.permitsCommand(body, outsideApp:leftApp) else { throw GlideError("Screen control paused.") }
                 guard feedback.accepts(arrival:arrival,kind:kind) else {
                     issue = .oldView
@@ -860,7 +937,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 }
                 diagnostics.frameWait(since:began)
                 issue = transition != current ? .screenChanged : (!model.inputReady ? .inputUnavailable : .frameTimeout)
-                guard transition == current, streaming, leftApp == model.backgrounded,
+                guard transition == current, acceptsRemoteInput(arrival:arrival), leftApp == model.backgrounded,
                       frameTime > max(lastAction,shareAfter) else { throw GlideError("Screen changed.") }
                 issue = actionKind == .unknown ? .unsupported : .invalidAction
                 let verticalDrag = cursor.isVerticalDrag
@@ -1037,7 +1114,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     }
                 }
                 diagnostics.record(actionKind,issue,since:began,arrival:arrival,scroll:scrollStep,link:linkPath,pickupMs:pickupMs,serviceMs:serviceMs)
-                if launch == nil && streaming && arrival >= acceptingNotesSince && !checking {
+                if launch == nil && acceptsRemoteInput(arrival:arrival) && !checking {
                     switch issue {
                     case .unsupported, .invalidAction: display(SessionNote(.help,"I can’t perform that action on this iPhone."))
                     case .deliveryFailed, .inputUnavailable: display(SessionNote(.help,"I couldn’t control this screen. Try again."))
@@ -1054,15 +1131,17 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             receipt["timestamp"] = Int((ProcessInfo.processInfo.systemUptime-origin)*1e6)
             receipts[id] = receipt; results.append(receipt)
         }
-        if !results.isEmpty {
-            failure = .replyFailed
-            let replyID = UUID().uuidString
-            let reply: [String:Any] = ["type":"computer.command.results","event_id":replyID,"results":results,"held_modifiers":[String]()]
-            let buffer = RTCDataBuffer(data:try JSONSerialization.data(withJSONObject:reply),isBinary:false)
-            let sent = ProcessInfo.processInfo.systemUptime
-            guard channel?.sendData(buffer) == true else { throw GlideError("Could not acknowledge command.") }
-            diagnostics.sentReply(id:replyID,at:sent)
+        try sendCommandResults(results)
+    }
 
-        }
+    private func sendCommandResults(_ results: [[String:Any]]) throws {
+        guard !results.isEmpty else { return }
+        failure = .replyFailed
+        let replyID = UUID().uuidString
+        let reply: [String:Any] = ["type":"computer.command.results","event_id":replyID,"results":results,"held_modifiers":[String]()]
+        let buffer = RTCDataBuffer(data:try JSONSerialization.data(withJSONObject:reply),isBinary:false)
+        let sent = ProcessInfo.processInfo.systemUptime
+        guard channel?.sendData(buffer) == true else { throw GlideError("Could not acknowledge command.") }
+        diagnostics.sentReply(id:replyID,at:sent)
     }
 }

@@ -45,6 +45,7 @@ struct GlideHome: View {
         if live.connected {
             if let issue = live.issue { return issue.title }
             if live.paused { return "Paused" }
+            if live.reviewMessage != nil { return "Manual review" }
             if live.quietInput { return "No sound detected" }
             if let note = live.note {
                 switch note.kind {
@@ -64,6 +65,8 @@ struct GlideHome: View {
     private var subtitle: String {
         if reconnect != nil { return "Keep your iPhone upright while Skydive connects." }
         if let issue = live.issue { return issue.hint }
+        if live.paused { return live.message }
+        if let review = live.reviewMessage { return review }
         if live.active { return live.quietInput || live.paused ? live.message : live.note?.text ?? live.message }
         if account.busy {
             if account.code.isEmpty { return "Finish signing in with OpenAI." }
@@ -196,12 +199,18 @@ struct GlideHome: View {
                 }
                 if live.connected {
                     Button {
-                        if live.paused { live.resumeFromButton(model) } else { live.pause() }
+                        if live.paused { live.resumeFromButton(model) }
+                        else if live.reviewMessage != nil { live.resumeReview(model) }
+                        else { live.pause() }
                     } label: {
-                        Label(live.needsUnmute ? "Unmute and resume" : live.paused ? "Resume" : "Pause",systemImage:live.paused ? "play.fill" : "pause.fill")
+                        Label(live.needsUnmute ? "Unmute and resume" : live.paused ? "Resume" : live.reviewMessage != nil ? "Resume control" : "Pause",systemImage:live.paused || live.reviewMessage != nil ? "play.fill" : "pause.fill")
                             .font(.subheadline.weight(.semibold)).padding(.horizontal,20).frame(minHeight:46)
                             .background(.white.opacity(0.85),in:Capsule())
                     }.buttonStyle(.plain).padding(.top,22)
+                    if live.reviewMessage != nil && live.streaming {
+                        Button("Pause sharing") { live.pause() }
+                            .font(.subheadline).padding(.top,8)
+                    }
                 }
                 if !live.active && !account.busy && reconnect == nil {
                     if !problem.isEmpty { Text(problem).foregroundStyle(.red).padding(.top,16) }
@@ -338,6 +347,7 @@ private struct SkydiveSettings: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("skydive.shareConsent.v2") private var consent = false
     @AppStorage("launch.disabled") private var launchDisabled = false
+    @AppStorage("messages.confirm") private var confirmMessages = true
     @AppStorage("launch.alarmRoutine") private var alarmRoutine = false
     @State private var checkingPhone = false
     @State private var screenCheck = ""
@@ -410,6 +420,11 @@ private struct SkydiveSettings: View {
                     } else if !launchDisabled {
                         Text("Supported apps can open without Search. If direct opening is unavailable, Skydive uses visual navigation.")
                     }
+                }
+                Section {
+                    Toggle("Confirm message actions",isOn:$confirmMessages)
+                } footer: {
+                    Text("When on, Skydive asks for a spoken yes or no before sending or deleting a requested message. This does not pause the session. Turning it off skips only Skydive’s optional prompt; service and iOS confirmations still apply.")
                 }
                 ReplyPreferences()
                 Section {

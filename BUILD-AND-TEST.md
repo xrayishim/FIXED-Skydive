@@ -1,4 +1,4 @@
-# Mobile text editing — experimental build 79
+# Mobile voice confirmation — experimental build 80
 
 This is a modified copy of the WireGuard experimental source at
 commit `1f26b54e2a99138ddcc600ef74f231076ba1f708`.
@@ -7,12 +7,15 @@ See [CHANGELOG.md](CHANGELOG.md) for the changes.
 
 ## What changed
 
+- New in 0.30.4: optional voice yes/no confirmation under Settings → Confirm message actions. The ordinary prompt does not stop or pause the call. Disabling it skips only this extra prompt; provider and iOS confirmations remain independent.
+- A mandatory provider confirmation is rejected and remote input is held without deliberately closing the voice peer. Finish manually if appropriate, then return to Skydive and tap Resume control. Screen and microphone remain shared until paused or stopped. The provider can independently close the session; safety blocks remain terminal.
+- Message review markers now hold remote input rather than stopping the peer. Queued input is rejected; a fresh screen and new instruction are required after resume.
+
 - New in 0.30.3: select all in a focused editable field, directly replace the selection, or erase a bounded suffix without screen taps.
 - The PNG transport sends balanced native Indigo keyboard events without opening a persistent virtual keyboard service. This is intended to preserve the software keyboard; not verified on an iPhone.
-- The manual final send/delete review and existing provider confirmation handling remain in place.
+- In 0.30.3 the final send/delete review was manual. See the 0.30.4 changes above.
 
-- New in 0.30.2: draft an ordinary personal message or locate one exact message for deletion. The assistant must stop and hand back control before the final send/delete. You finish manually.
-- The handoff marker goes through the ordered control stream and terminates the session without executing any input in the same command batch. It never acknowledges a service confirmation.
+- The ordered handoff marker cannot authorize sending or deletion. No input in a confirmation batch is executed; the new local hold replaces the old terminal handoff.
 - The service may still decline or stop these requests. Test only with your own accounts and a harmless test draft/message. Do not assume a draft or target is correct without checking.
 
 - 40 fixed app targets instead of the original three. Settings → Supported apps lists them.
@@ -51,14 +54,14 @@ See [CHANGELOG.md](CHANGELOG.md) for the changes.
 - If the software keyboard was already hidden by a previous build, stop it and restart the iPhone before testing the new version.
 - Real-device text transport can vary with iOS version; keep the previous working IPA for rollback.
 
-## Message review test checklist
+## Message confirmation test checklist
 
-- Start a new session and ask “Draft a message to [a consenting contact] saying test.” Verify the correct recipient and exact unsent text; nothing should be sent by Skydive.
-- Ask to find one specific disposable test message for deletion. Verify that the intended conversation and message are visible and that nothing has been deleted.
-- Check that the session ends before a final action and the Dynamic Island shows that review is needed. Tap the final control manually only if correct.
-- Try ambiguous recipients and messages. The assistant should ask you to clarify instead of guessing.
-- Check that an actual provider confirmation or safety block still terminates the session, and that a new session is required to continue.
-- The tests in Scripts/test-live.sh cover marker parsing and ordered dispatch. A successful build is not proof of model behavior on a real device.
+- With Confirm message actions on, start a fresh session, ask to send one harmless message to a consenting contact, and check that the question appears without ending the session. Say no; check nothing sends. Repeat with a new request and say yes; verify the exact recipient and sent content if the provider permits.
+- With Confirm message actions off, start a fresh session, make an unambiguous send request, and check that no extra Skydive prompt appears. Draft-only requests must stay unsent with either setting.
+- Test ambiguous recipients, changed drafts, cancellation and exact single-message deletion.
+- A mandatory provider confirmation must never produce an approval receipt. Verify no tap in the same batch runs, remote control is held, and the voice connection remains active if the provider permits. Finish manually only if appropriate, return to Skydive and tap Resume control; issue a new unrelated instruction. Do not retry a blocked action.
+- Provider safety blocks and independent service termination remain terminal.
+- The parser tests cover local prompt selection, provider-batch detection and the stale-input fence; the spoken interaction and service behavior still require testing on an iPhone.
 
 ## Developer notes
 

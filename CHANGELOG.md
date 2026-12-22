@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.30.4 (experimental voice message confirmation)
+
+- Settings → Confirm message actions (on by default): ask one spoken yes/no before an explicit ordinary message send or exact single-message deletion. Off skips the extra local prompt.
+- Ordinary prompts stay in the active voice session. A draft-only request never authorizes sending.
+- Mandatory provider confirmations receive a failure, not approval; an isolated manual review hold preserves the voice peer where the service allows. No action in a confirmation batch is executed. Resume control requires a foreground user tap and a fresh screen/new request; held or stale commands are rejected.
+- Provider safety blocks and external session termination still apply. No new endpoints, credentials, or input shortcuts.
+
 ## 0.30.3 (experimental mobile text editing)
 
 - Focused text: select-all and bounded backspace, replacing a selection directly instead of repeated screen taps.

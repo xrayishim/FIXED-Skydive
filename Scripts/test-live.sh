@@ -306,6 +306,17 @@ for (marker,expected) in [("[[skydive:review-send]]",MessageReviewHandoff.send),
     precondition(MessageReviewHandoff.parse(["type":"computer.ink","tool":"text1","text":"Quoted " + marker]) == nil)
     precondition(MessageReviewHandoff.requested(in:[["op":"pending","command_id":"review","command":command]]) == nil)
 }
+let confirmation: [String:Any] = ["op":"ready","command_id":"confirm","command":["type":"computer.confirm"]]
+let reviewMarker: [String:Any] = ["op":"ready","command_id":"r","command":["type":"computer.ink","tool":"text1","text":"[[skydive:review-send]]"]]
+precondition(MessageReviewHandoff.includesProviderConfirmation([reviewMarker,confirmation]))
+precondition(!MessageReviewHandoff.includesProviderConfirmation([reviewMarker]))
+precondition(!MessageReviewHandoff.includesProviderConfirmation([["op":"pending","command_id":"c","command":["type":"computer.confirm"]]]))
+precondition(MessageReviewHandoff.confirmationInstruction(enabled:true).contains("spoken yes"))
+precondition(MessageReviewHandoff.confirmationInstruction(enabled:false).contains("do not ask an additional"))
+precondition(MessageReviewHandoff.shouldAcceptInput(sharing:true,reviewHeld:false,arrival:10,armedAt:10))
+precondition(!MessageReviewHandoff.shouldAcceptInput(sharing:true,reviewHeld:true,arrival:11,armedAt:10))
+precondition(!MessageReviewHandoff.shouldAcceptInput(sharing:true,reviewHeld:false,arrival:9,armedAt:10))
+precondition(!MessageReviewHandoff.shouldAcceptInput(sharing:false,reviewHeld:false,arrival:11,armedAt:10))
 print("Message-review parsing and ordered handoff checks passed")
 // Off-main-actor fast-path classification for pure reply / label messages.
 let pureInkJSON = Data(#"{"type":"computer.commands","updates":[{"op":"ready","command_id":"r1","command":{"type":"computer.ink","tool":"text1","text":"Part A"}},{"op":"ready","command_id":"r2","command":{"type":"computer.ink","tool":"text","text":"Part B"}},{"op":"ready","command_id":"r3","command":{"type":"computer.annotations.clear"}}]}"#.utf8)

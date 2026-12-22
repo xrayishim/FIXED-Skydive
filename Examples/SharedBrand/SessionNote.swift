@@ -92,10 +92,34 @@ enum MessageReviewHandoff: String, Sendable {
         return nil
     }
 
+    // The optional prompt is a conversation instruction, not a response to
+    // any mandatory service confirmation. The real confirmation path is separate.
+    static func confirmationInstruction(enabled: Bool) -> String {
+        if enabled {
+            return """
+            Before sending an explicitly requested ordinary personal message or deleting one explicitly identified personal message, ask exactly one short computer.ink text1 help question: "[help] Send this message? Say yes or no." or "[help] Delete this message? Say yes or no." Keep the live session open and listen. Only continue after an unambiguous spoken yes directed at this question; if the user says no, cancels, changes the recipient, text or target, or says something unclear, do not perform the original action. Recheck the unchanged recipient, draft or exact message on a fresh frame before acting. A yes does not authorize any other action or a service-level confirmation.
+            """
+        }
+        return """
+        The user's optional Skydive message prompt is off. For an unambiguous explicit spoken request to send one ordinary personal message or delete one precisely identified personal message, do not ask an additional Skydive confirmation. Verify the recipient, text or exact message on a fresh frame before the requested visible action. If anything is ambiguous, ask. Draft-only requests never authorize sending.
+        """
+    }
+
+    static func includesProviderConfirmation(_ updates: [[String:Any]]) -> Bool {
+        updates.contains { item in
+            item["op"] as? String == "ready" &&
+            (item["command"] as? [String:Any])?["type"] as? String == "computer.confirm"
+        }
+    }
+
+    static func shouldAcceptInput(sharing: Bool, reviewHeld: Bool, arrival: Double, armedAt: Double) -> Bool {
+        sharing && !reviewHeld && arrival >= armedAt
+    }
+
     var instructions: String {
         switch self {
-        case .send: "Control stopped. Check the recipient and draft. Tap Send yourself if correct."
-        case .delete: "Control stopped. Check the exact message and delete it yourself if correct."
+        case .send: "Control paused. Check the draft and tap Send if correct. Return to Skydive to resume control."
+        case .delete: "Control paused. Check the exact message and delete it if correct. Return to Skydive to resume control."
         }
     }
 }

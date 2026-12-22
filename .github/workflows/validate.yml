@@ -64,3 +64,24 @@ jobs:
           name: unsigned-cell-use-demo
           path: .build/cell-use-demo-unsigned.ipa
           if-no-files-found: error
+  windows-companion:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install companion build dependencies
+        run: python -m pip install -r WindowsCompanion/requirements.txt
+      - name: Validate bounded local protocol
+        run: python -m unittest discover -s WindowsCompanion -p "test_*.py" -v
+      - name: Build Windows companion executable
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name Skydive-PC WindowsCompanion/app.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-pc-companion
+          path: |
+            dist/Skydive-PC.exe
+            WindowsCompanion/README.md
+          if-no-files-found: error

@@ -24,6 +24,7 @@ struct GlideHome: View {
     private var canStart: Bool { returning || model.phoneReady }
     @State private var login: Task<Void,Never>?
     @State private var settings = false
+    @State private var pcControl = false
     @State private var setup = false
     @State private var authorize = false
     @State private var page: ApprovalPage?
@@ -86,7 +87,7 @@ struct GlideHome: View {
     private func handleShortcut() {
         guard phase == .active, SkydiveLaunch.shared.consume() else { return }
         guard !live.active, reconnect == nil, !account.busy, !setup, !authorize,
-              !share, !inbox.presented, page == nil else { return }
+              !share, !pcControl, !inbox.presented, page == nil else { return }
         if settings {
             settings = false
             problem = "Settings closed. Tap Start session when you’re ready."
@@ -104,7 +105,7 @@ struct GlideHome: View {
     }
 
     private func startSession() {
-        guard reconnect == nil, !live.active, account.signedIn else { return }
+        guard reconnect == nil, !pcControl, !live.active, account.signedIn else { return }
         problem = ""
         let tap = ProcessInfo.processInfo.systemUptime
         reconnect = Task { @MainActor in
@@ -250,6 +251,12 @@ struct GlideHome: View {
                     Button("Sign in with a code instead") { usingCode = true; authorize = true }
                         .font(.subheadline).padding(.top,16)
                 }
+                if account.signedIn && !account.busy && !live.active && reconnect == nil {
+                    Button { pcControl = true } label: {
+                        Label("Control Windows PC",systemImage:"desktopcomputer")
+                            .font(.subheadline.weight(.semibold)).frame(minHeight:44)
+                    }.buttonStyle(.bordered).padding(.top,10)
+                }
                 if live.streaming {
                     Label("Sharing screen and microphone with OpenAI",systemImage:"dot.radiowaves.left.and.right")
                         .font(.footnote).foregroundStyle(ink.opacity(0.75)).padding(.top,18)
@@ -288,6 +295,7 @@ struct GlideHome: View {
                     }
             }.presentationDetents([.medium,.large])
         }
+        .sheet(isPresented:$pcControl) { PCControlPanel(account:account) }
         .sheet(isPresented:$settings) {
             SkydiveSettings(model:model,account:account,diagnostics:live.diagnostics)
                 .onDisappear { if !account.signedIn { problem = "" } }

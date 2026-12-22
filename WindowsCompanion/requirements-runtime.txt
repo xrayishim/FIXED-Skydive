@@ -1,0 +1,4 @@
+cryptography>=44,<48
+Pillow>=11,<13
+PyAutoGUI==0.9.54
+qrcode>=8,<9

@@ -171,3 +171,7 @@ The glass test needs a Metal-capable Mac. These checks cover local behavior. Voi
 Built on [cell-use](https://github.com/Raynan00/cell-use/tree/61871a1df2ffe9850c13b599318b6c4e4292daee), [DeviceHub](https://github.com/JaviSoto/device-hub-ios), [idevice](https://github.com/jkcoxson/idevice) and [WebRTC](https://github.com/stasel/WebRTC). The live connection follows [Freefall’s protocol notes](https://github.com/colonelpanic8/freefall/blob/main/docs/protocol.md).
 
 The Skydive artwork comes from the ChatGPT Mac app. This project is independent of OpenAI. See [LICENSE](LICENSE), [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md) for attribution.
+
+## Experimental Windows PC control (0.30.6)
+
+For voice control of your own Windows PC from the iPhone app, see the [Windows companion instructions](WindowsCompanion/README.md). This is an independent local-network mode; existing phone control remains available.

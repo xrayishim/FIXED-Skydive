@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.30.6 (experimental Windows PC control)
+
+- Add a separate Windows PC voice session and QR pairing UI. Existing iPhone control is unchanged.
+- Companion uses local HTTPS, a pinned ephemeral certificate, short-lived pairing authorization, single-use frames, and explicit local arming and stopping.
+- Build a Windows companion executable alongside the iOS IPA. Windows primary display and foreground iPhone sessions only; real device validation pending.
+
 ## 0.30.5 (experimental full-screen video scrolling)
 
 - Reserve a one-page video scroll (dy ±24): long 72% center-left linear flick, nominal 240 ms, prompt release.

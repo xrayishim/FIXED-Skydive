@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.30.7 (Windows floating status pill)
+
+- Redesign the Windows companion with a blue-and-white setup panel and a draggable navy status pill that collapses automatically when paired; expand without restarting, view time remaining and stop from either size.
+- Keep both old and new overlay bounds masked while moving or resizing, and invalidate pre-move input frames.
+- Fix Swift Observation macro compile errors in the desktop voice session by declaring its tracked properties separately.
+
 ## 0.30.6 (experimental Windows PC control)
 
 - Add a separate Windows PC voice session and QR pairing UI. Existing iPhone control is unchanged.

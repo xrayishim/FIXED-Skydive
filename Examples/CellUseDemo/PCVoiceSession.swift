@@ -40,12 +40,15 @@ private final class PCEvents: NSObject, RTCDataChannelDelegate {
     private var source: RTCVideoSource?
     private var capturer: RTCVideoCapturer?
     private var renderer: SkydiveRenderer?
-    private var width = 0, height = 0
+    private var width = 0
+    private var height = 0
     private var frameID: String?
     private var frameTime = -Double.infinity
     private var origin = 0.0
     private static let ssl: Void = { RTCInitializeSSL() }()
-    private var busy = false, fetching = false, checking = false
+    private var busy = false
+    private var fetching = false
+    private var checking = false
     private var cursor: CGPoint?
     private var dragFrom: CGPoint?
     private var receipts: [String:[String:Any]] = [:]

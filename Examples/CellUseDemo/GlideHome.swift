@@ -22,7 +22,7 @@ struct GlideHome: View {
     @State private var free = FreeVoiceSession()
     @AppStorage("skydive.freeMode") private var freeMode = false
     @State private var freeConsent = false
-    @AppStorage("skydive.freeConsent.v1") private var freeConsentGiven = false
+    @AppStorage("skydive.freeConsent.localAI.v1") private var freeConsentGiven = false
     private var sessionActive: Bool { live.active || free.active }
     private var listening: Bool { live.streaming || free.active }
     @AppStorage("glide.connectedOnce") private var returning = false
@@ -74,7 +74,7 @@ struct GlideHome: View {
     private var subtitle: String {
         if reconnect != nil || free.closing { return "Keep your iPhone upright while Skydive connects." }
         if free.active { return free.message }
-        if freeMode { return "Open apps, scroll, take screenshots and adjust volume by voice. No ChatGPT account needed." }
+        if freeMode { return "Search and navigate apps with Apple Intelligence, or use instant local commands. No ChatGPT account needed." }
         if let issue = live.issue { return issue.hint }
         if live.paused { return live.message }
         if let review = live.reviewMessage { return review }
@@ -216,7 +216,7 @@ struct GlideHome: View {
                 if !sessionActive && !free.closing && reconnect == nil && !account.busy {
                     Picker("Voice mode",selection:$freeMode) {
                         Text("ChatGPT").tag(false)
-                        Text("Free · on-device").tag(true)
+                        Text("Free · local AI").tag(true)
                     }.pickerStyle(.segmented).padding(.top,compact ? 12 : 20).frame(maxWidth:350)
                         .onChange(of:freeMode) { _,_ in problem = "" }
                 }
@@ -320,7 +320,7 @@ struct GlideHome: View {
                     }.buttonStyle(.bordered).padding(.top,10)
                 }
                 if free.active {
-                    Label("Audio processed on this iPhone",systemImage:"mic.fill")
+                    Label("Audio and AI processed on this iPhone",systemImage:"mic.fill")
                         .font(.footnote).foregroundStyle(ink.opacity(0.75)).padding(.top,18)
                 } else if live.streaming {
                     Label("Sharing screen and microphone with OpenAI",systemImage:"dot.radiowaves.left.and.right")
@@ -401,7 +401,7 @@ struct GlideHome: View {
             Button("Start listening") { freeConsentGiven = true; startFreeSession() }
             Button("Cancel",role:.cancel) {}
         } message: {
-            Text("Skydive listens on this iPhone and uses the paired screen and touch connection. Say “Skydive” before each command. Stop anytime by saying “Skydive, stop session” or by returning here. No audio or screenshots are sent to OpenAI in this mode.")
+            Text("Skydive uses on-device speech recognition and Apple Intelligence to inspect your screen and carry out supervised search and navigation requests. No wake word is required; nearby speech may trigger commands. Searches send your dictated query to the app or website you use. AI processing stays on this iPhone. Say “cancel task” to stop actions or “stop session” to end listening.")
         }
         .alert("Share screen and microphone?",isPresented:$share) {
             Button("Start listening") { shareConsent = true; startSession() }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.30.13 (experimental Local AI, based on build 88)
+- Use the built-in Apple Intelligence system model, local speech recognition, local Vision OCR and the existing paired iPhone controls. No paid AI, third-party endpoint or API key.
+- DeskDive-inspired bounded observe/plan/validate/act loop for supervised searches and result navigation; retain short session context, and answer visible-screen questions without taking actions.
+- Exact basic commands bypass model inference; optional wake phrase, quicker endpoint, prewarm, and no continuous AI screen analysis. Search text is sent to the chosen website or app; model processing stays local.
+- Stop voice session or cancel a task by voice; no overlapping tasks, automated send/delete, credential entry, payments, or arbitrary keyboard shortcuts. Questions including puzzles produce text answers, not automatic puzzle completion.
+- Keep build 88's ChatGPT, PC, pairing and WireGuard connection wiring intact. On-device performance and background execution require a physical iPhone test.
+
 ## 0.30.11 (on-device Free voice mode)
 - Separate local English speech recognition and exact command routing; no OpenAI login, paid model, API key or cloud fallback.
 - Supports the existing direct-launch catalog, home, scrolling/video paging, screenshots, device levels and bounded focused text edits.

@@ -1,3 +1,8 @@
+## 0.30.14 (build 91)
+- Recover a quiet, stable recognized command if background recognition fails to finalize; show progress and errors for direct commands.
+- Wait for a fresh screen before delivering input. Expand search-field recognition and skip AI for clear search steps.
+- Support an explicit single-video like request using visual verification; no bulk actions.
+
 # Changelog
 
 ## 0.30.13 (experimental Local AI, based on build 88)

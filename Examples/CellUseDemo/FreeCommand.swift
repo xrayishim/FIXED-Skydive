@@ -31,9 +31,9 @@ enum FreeCommand: Equatable {
         case "help", "commands": return .help
         case "home", "go home", "home screen", "go to home screen", "go to the home screen": return .home
         case "screenshot", "take a screenshot", "take screenshot": return .screenshot
-        case "scroll down", "swipe up": return .scroll(-20)
+        case "scroll down", "scroll", "swipe up", "scroll a little": return .scroll(-20)
         case "scroll up", "swipe down": return .scroll(20)
-        case "next video", "next reel", "next tiktok", "scroll to the next video": return .scroll(-24)
+        case "next video", "next reel", "next tiktok", "scroll to the next video", "scroll to next video", "scroll to the next tiktok", "scroll to next tiktok", "go to the next video": return .scroll(-24)
         case "previous video", "previous reel", "previous tiktok": return .scroll(24)
         case "scroll left", "swipe right": return .edit(.swipe(fromX:0.2,fromY:0.5,toX:0.8,toY:0.5,duration:0.35))
         case "scroll right", "swipe left": return .edit(.swipe(fromX:0.8,fromY:0.5,toX:0.2,toY:0.5,duration:0.35))
@@ -94,6 +94,15 @@ enum FreeCommand: Equatable {
 /// Close a complete command sooner than dictated text. Do not execute interim
 /// recognition; this only ends audio input so the local recognizer can finalize.
 enum FreeCommandEndpoint {
+    static func canRecover(_ partial: String) -> Bool {
+        if let command = FreeCommand.parse(partial) {
+            // Never recover arbitrary dictated edits from a nonfinal result.
+            if case .edit = command { return false }
+            return true
+        }
+        if case .search? = LocalVoiceRequest.parse(partial) { return true }
+        return false
+    }
     static func shouldFinish(_ partial: String, stableFor: Double, quietFor: Double) -> Bool {
         guard !partial.isEmpty else { return false }
         guard let command = FreeCommand.parse(partial) else {

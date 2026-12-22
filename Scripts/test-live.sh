@@ -114,6 +114,13 @@ precondition(LocalVoiceRequest.parse("search TikTok for cool recipes") == .searc
 precondition(LocalVoiceRequest.parse("open Google and search for sudoku.com") == .search(query:"sudoku.com",app:.safari))
 precondition(LocalVoiceRequest.parse("open the second video") == .navigate("open the second video"))
 precondition(LocalVoiceRequest.parse("solve it") == .question("solve it"))
+precondition(LocalVoiceRequest.parse("like this video") == .likeCurrentVideo)
+precondition(LocalVoiceRequest.parse("like every video") == nil)
+precondition(FreeCommandEndpoint.canRecover("scroll down"))
+precondition(FreeCommandEndpoint.canRecover("search for cats"))
+precondition(!FreeCommandEndpoint.canRecover("like this video"))
+precondition(!FreeCommandEndpoint.canRecover("type hello"))
+
 precondition(LocalVoiceRequest.parse("send a message") == nil)
 precondition(LocalVoiceRequest.parse("tap delete") == nil)
 precondition(LocalVoiceRequest.parse("search for cats then send a message") == nil)

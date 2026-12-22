@@ -195,9 +195,13 @@ private final class FreeAudioPipe: @unchecked Sendable {
         let timing = pipe.timing()
         if now - timing.buffer > 3 { stop("Microphone stopped receiving audio."); return }
         if let endingAt {
-            if now - endingAt > 2 {
-                // Never execute a speculative partial transcript.
-                if !busy { message = "Didn't catch that. " + Self.hint }
+            if now - endingAt > 0.8, canRecoverUtterance() {
+                finishUtterance(partial)
+            } else if now - endingAt > 2 {
+                if !busy {
+                    message = "Didn't catch that. " + Self.hint
+                    if let note = SessionNote(.help,message) { activity.update(.feedback(note)) }
+                }
                 arm()
             }
             return
@@ -218,77 +222,104 @@ private final class FreeAudioPipe: @unchecked Sendable {
             if partial != text { partial = text; partialAt = ProcessInfo.processInfo.systemUptime }
         }
         if final, let text {
-            recognitionFailures = 0
-            utterance = UUID()
-            pipe.replace(nil)
-            recognition?.cancel(); recognition = nil
-            let command = FreeCommand.parse(text)
-            if command == .stop { stop(); return }
-            let clean = LocalVoiceRequest.clean(text).lowercased().trimmingCharacters(in:CharacterSet(charactersIn:".!?"))
-            if ["cancel task","cancel that","stop task"].contains(clean) {
-                if busy { action?.cancel(); launcher.cancelLaunch() }
-                message = "Task cancelled. Still listening."
-                arm(); return
-            }
-            if busy {
-                // Keep the microphone available for cancellation without
-                // queuing ambient speech or starting overlapping actions.
-                arm(); return
-            }
-            if command == .help {
-                message = "Open apps, search for a topic, select a visible result, ask about the screen, scroll, or cancel task."
-                arm(); return
-            }
-            let task = command == nil ? LocalVoiceRequest.parse(text) : nil
-            guard command != nil || task != nil else { arm(); return }
-            busy = true
-            let generationID = generation
-            if task != nil {
-                message = "Checking the screen…"
-                if let note = SessionNote(.progress,message) { activity.update(.feedback(note)) }
-            }
-            // Recognition continues while a model is thinking, for stop/cancel.
-            arm()
-            guard active, generation == generationID else { return }
-            action = Task(priority:.userInitiated) { [weak self] in
-                guard let self else { return }
-                do {
-                    let response: String
-                    if let command {
-                        response = try await self.execute(command,id:generationID)
-                        if case .launch(let app) = command {
-                            self.lastApp = app
-                            self.lastTask = "Opened " + app.displayName
-                        } else if command == .home {
-                            self.lastApp = nil; self.lastTask = ""
-                        }
-                    } else if let task {
-                        response = try await self.runLocal(task,spoken:LocalVoiceRequest.clean(text),id:generationID)
-                        self.lastTask = String(LocalVoiceRequest.clean(text).prefix(160)) + " — " + String(response.prefix(100))
-                    } else { return }
-                    try Task.checkCancellation()
-                    guard self.active, self.generation == generationID else { return }
-                    self.message = response
-                    self.activity.performedAction()
-                    if task != nil { self.showLocalReply(response,help:false) }
-                } catch {
-                    guard self.active, self.generation == generationID else { return }
-                    self.message = Task.isCancelled ? "Task cancelled. Still listening." :
-                        ((error as? GlideError)?.localizedDescription ?? "Local AI couldn't finish. Try a simpler request. Still listening.")
-                    if task != nil { self.showLocalReply(self.message,help:true) }
-                }
-                guard self.active, self.generation == generationID else { return }
-                self.freshAfter = Date()
-                self.busy = false
-                self.action = nil
-                // Don't interrupt a follow-up already being recognized.
-                if self.recognition == nil { self.arm() }
-            }
+            finishUtterance(text)
         } else if failed {
+            // Some on-device recognizers report an error instead of a final
+            // result after endAudio in the background. Use only a stable,
+            // supported, quiet command, never an arbitrary live partial.
+            if canRecoverUtterance() {
+                finishUtterance(partial)
+                return
+            }
+            // Keep the ended request's transcript until the timer can apply
+            // the quiet/stability check; don't throw it away on a fast error.
+            if endingAt != nil, !partial.isEmpty { return }
             recognitionFailures += 1
             if recognitionFailures >= 3 {
                 stop("On-device speech recognition stopped. Try again in a moment.")
-            } else { arm() }
+            } else {
+                if !busy {
+                    message = "Speech recognition recovering…"
+                    if let note = SessionNote(.progress,message) { activity.update(.feedback(note)) }
+                }
+                arm()
+            }
+        }
+    }
+
+    private func canRecoverUtterance() -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard endingAt != nil, now - partialAt >= 0.65,
+              now - pipe.timing().loud >= 0.65 else { return false }
+        return FreeCommandEndpoint.canRecover(partial)
+    }
+
+    private func finishUtterance(_ text: String) {
+        guard active else { return }
+        recognitionFailures = 0
+        utterance = UUID()
+        pipe.replace(nil)
+        recognition?.cancel(); recognition = nil
+        let command = FreeCommand.parse(text)
+        if command == .stop { stop(); return }
+        let clean = LocalVoiceRequest.clean(text).lowercased().trimmingCharacters(in:CharacterSet(charactersIn:".!?"))
+        if ["cancel task","cancel that","stop task"].contains(clean) {
+            if busy { action?.cancel(); launcher.cancelLaunch() }
+            message = "Task cancelled. Still listening."
+            arm(); return
+        }
+        if busy {
+            // Keep the microphone available for cancellation without
+            // queuing ambient speech or starting overlapping actions.
+            arm(); return
+        }
+        if command == .help {
+            message = "Open apps, search for a topic, select a visible result, ask about the screen, scroll, or cancel task."
+            arm(); return
+        }
+        let task = command == nil ? LocalVoiceRequest.parse(text) : nil
+        guard command != nil || task != nil else { arm(); return }
+        busy = true
+        let generationID = generation
+        message = task != nil ? "Checking the screen…" : "Working…"
+        if let note = SessionNote(.progress,message) { activity.update(.feedback(note)) }
+        // Recognition continues while a model is thinking, for stop/cancel.
+        arm()
+        guard active, generation == generationID else { return }
+        action = Task(priority:.userInitiated) { [weak self] in
+            guard let self else { return }
+            do {
+                let response: String
+                if let command {
+                    response = try await self.execute(command,id:generationID)
+                    if case .launch(let app) = command {
+                        self.lastApp = app
+                        self.lastTask = "Opened " + app.displayName
+                    } else if command == .home {
+                        self.lastApp = nil; self.lastTask = ""
+                    }
+                } else if let task {
+                    response = try await self.runLocal(task,spoken:LocalVoiceRequest.clean(text),id:generationID)
+                    self.lastTask = String(LocalVoiceRequest.clean(text).prefix(160)) + " — " + String(response.prefix(100))
+                } else { return }
+                try Task.checkCancellation()
+                guard self.active, self.generation == generationID else { return }
+                self.message = response
+                self.activity.performedAction()
+                if task != nil { self.showLocalReply(response,help:false) }
+                else if let note = SessionNote(.done,response) { self.activity.update(.feedback(note)) }
+            } catch {
+                guard self.active, self.generation == generationID else { return }
+                self.message = Task.isCancelled ? "Task cancelled. Still listening." :
+                    ((error as? GlideError)?.localizedDescription ?? "Local AI couldn't finish. Try a simpler request. Still listening.")
+                self.showLocalReply(self.message,help:true)
+            }
+            guard self.active, self.generation == generationID else { return }
+            self.freshAfter = Date()
+            self.busy = false
+            self.action = nil
+            // Don't interrupt a follow-up already being recognized.
+            if self.recognition == nil { self.arm() }
         }
     }
 
@@ -301,14 +332,13 @@ private final class FreeAudioPipe: @unchecked Sendable {
     /// Observe → plan one action → validate current screen → execute → observe.
     /// No model output can create a raw URL, key command, send, or delete event.
     private func runLocal(_ request: LocalVoiceRequest,spoken: String,id: UUID) async throws -> String {
-        guard LocalVoicePlanner.available else {
-            throw GlideError("Apple Intelligence is unavailable. Enable it in Settings; basic commands still work.")
-        }
+        // Deterministic search steps can run even if the model is unavailable.
         guard let model, let device = model.session else { throw GlideError("Phone screen unavailable.") }
         let deadline = ContinuousClock.now.advanced(by:.seconds(40))
         var after = freshAfter
         var searchQuery: String?
         var readOnly = false
+        var likeOnly = false
         switch request {
         case .search(let query,let app):
             searchQuery = query
@@ -328,6 +358,11 @@ private final class FreeAudioPipe: @unchecked Sendable {
             }
         case .question:
             readOnly = true
+        case .likeCurrentVideo:
+            guard let app = lastApp, [.tiktok,.instagram,.youtube].contains(app), model.backgrounded else {
+                throw GlideError("Open a video in TikTok, Instagram or YouTube first.")
+            }
+            likeOnly = true
         }
 
         var focused = false
@@ -359,6 +394,9 @@ private final class FreeAudioPipe: @unchecked Sendable {
             guard ContinuousClock.now < deadline, active, generation == id, model.session?.id == device.id,
                   model.backgrounded, model.inputReady else { throw GlideError("Screen or session changed.") }
             let operation = decision.operation.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+            if likeOnly, operation != "likeicon" {
+                throw GlideError("Couldn't identify an unliked heart on this video.")
+            }
             if operation == "help" { throw GlideError("Couldn't identify the next safe step. Try naming the visible button.") }
             if operation == "answer" && readOnly {
                 let answer = String(decision.reply.prefix(450)).trimmingCharacters(in:.whitespacesAndNewlines)
@@ -391,6 +429,14 @@ private final class FreeAudioPipe: @unchecked Sendable {
             }
             var inputs: [PhoneAction] = []
             switch operation {
+            case "likeicon":
+                guard likeOnly, decision.x.isFinite, decision.y.isFinite,
+                      (0.76...0.95).contains(decision.x), (0.22...0.84).contains(decision.y),
+                      screen.targetStillMatches(latest.image,x:decision.x,y:decision.y),
+                      !current.labels.contains(where:{abs($0.x-decision.x)<0.055 && abs($0.y-decision.y)<0.026 && LocalVoicePolicy.risky($0.text)}) else {
+                    throw GlideError("The heart changed or wasn't clearly visible.")
+                }
+                inputs = [.tap(x:decision.x,y:decision.y)]
             case "taplabel":
                 guard screen.labels.indices.contains(decision.target) else { throw GlideError("No visible target.") }
                 let label = screen.labels[decision.target]
@@ -454,6 +500,8 @@ private final class FreeAudioPipe: @unchecked Sendable {
             }
             after = Date()
             activity.performedAction()
+            if likeOnly { return "Tapped the visible Like button. Check the video." }
+            if submitted { return "Search submitted. Check the results." }
             planner.prepare()
             // Wait for post-input frames, not a guessed fixed app-load time.
             try await Task.sleep(for:.milliseconds(140))
@@ -479,9 +527,10 @@ private final class FreeAudioPipe: @unchecked Sendable {
     }
 
     private func execute(_ command: FreeCommand,id: UUID) async throws -> String {
-        guard let model, let device = model.session, let frame = model.latestFrame else {
+        guard let model, let device = model.session else {
             throw GlideError("Phone screen unavailable.")
         }
+        let frame = try await freshLocalFrame(model,after:freshAfter,id:id,deviceOK:{ model.session?.id == device.id },outside:false)
         let width = frame.image.width, height = frame.image.height
         let outside = model.backgrounded
         @MainActor func valid() -> Bool {
@@ -520,9 +569,11 @@ private final class FreeAudioPipe: @unchecked Sendable {
             let input: PhoneAction
             let page: Bool
             if case .scroll(let dy) = command {
+                let videoApp = lastApp == .tiktok || lastApp == .instagram
+                let amount = videoApp ? (dy < 0 ? -24.0 : 24.0) : dy
                 var cursor = GlideCursor(width:width,height:height)
-                guard let decoded = try cursor.decode(["type":"computer.scroll","dy":dy]) else { throw GlideError("Scroll unavailable.") }
-                input = decoded; page = abs(dy) == 24
+                guard let decoded = try cursor.decode(["type":"computer.scroll","dy":amount]) else { throw GlideError("Scroll unavailable.") }
+                input = decoded; page = abs(amount) == 24
             } else if case .edit(let edit) = command { input = edit; page = false }
             else { throw GlideError("Unsupported command.") }
             try await PhoneInputDelivery.deliver(input,settleVertical:true,videoPage:page,contextIsValid:valid,send:{ event in

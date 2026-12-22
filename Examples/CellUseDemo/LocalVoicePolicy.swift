@@ -7,6 +7,7 @@ enum LocalVoiceRequest: Equatable {
     case search(query: String, app: QuickLaunch?)
     case navigate(String)
     case question(String)
+    case likeCurrentVideo
 
     static let searchApps: [QuickLaunch] = [.safari,.chrome,.tiktok,.instagram,.youtube,.spotify,.reddit,.twitter]
     static func clean(_ input: String) -> String {
@@ -49,6 +50,8 @@ enum LocalVoiceRequest: Equatable {
         for prefix in ["search for ","search up ","look up ","find ","search ","google "] {
             if lower.hasPrefix(prefix) { return query(String(text.dropFirst(prefix.count)),app:prefix == "google " ? .safari : nil) }
         }
+        let phrase = lower.trimmingCharacters(in:CharacterSet(charactersIn:".!?"))
+        if ["like this video","like the video","like this reel","like this tiktok","like this short"].contains(phrase) { return .likeCurrentVideo }
         guard !LocalVoicePolicy.risky(text) else { return nil }
         if ["open ","tap ","show ","select ","click ","go to ","play ","scroll to "].contains(where:{lower.hasPrefix($0)}) {
             return .navigate(text)
@@ -79,7 +82,7 @@ enum LocalVoicePolicy {
         let wanted = query.lowercased().trimmingCharacters(in:.whitespacesAndNewlines)
         guard !risky(value) else { return false }
         if typed { return ["search","go","search google","google search"].contains(value) || value == wanted }
-        return ["search","search here","search or enter website name","search or type url","search or enter address","search or enter web address","search the web","search google","search anything","search for anything","search videos","search on tiktok","search in youtube","search youtube"].contains(value)
+        return ["search","search here","search or enter website name","search or type url","search or enter url","search or type web address","search or type a url","search or enter address","search or type address","search or enter web address","search the web","search google","search anything","search for anything","search videos","search on tiktok","search in youtube","search youtube"].contains(value)
     }
 
     static func queryChunks(_ query: String) -> [String]? {

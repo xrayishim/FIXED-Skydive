@@ -124,6 +124,8 @@ public final class CellUseRuntime {
             let nativePhase: TouchPhase = switch phase { case .began: .began; case .moved: .moved; case .ended: .ended }
             return .touch(TouchCommand(contactID: 0, point: point(x, y), phase: nativePhase))
         case let .character(character): return .keyTap(.character(character), modifiers: [])
+        case .selectAllText: return .keyTap(.character("a"), modifiers: .command)
+        case .backspace: return .keyTap(.delete, modifiers: [])
         case .releaseAll: return .releaseAllInput
         }
     }

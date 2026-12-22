@@ -98,5 +98,6 @@ s=p.read_text().replace('python3 "$REPOSITORY_ROOT/BuildSupport/bootstrap_idevic
 p.write_text(s)
 PY
 python3 ../../Scripts/enable-quick-launch.py
+python3 ../../Scripts/enable-direct-keyboard.py
 bash Scripts/build-protocol-xcframework.sh
 rsync -a Rust/Artifacts/DeviceHubFFI.xcframework/ ../devicehub/Rust/Artifacts/DeviceHubFFI.xcframework/

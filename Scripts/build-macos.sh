@@ -12,6 +12,7 @@ done
 # build-number line, which makes xcodebuild crash under pipefail.
 xcodebuild -version | grep -E '^Xcode 27(\.|$)' >/dev/null || { echo 'Select Xcode 27 with xcode-select.' >&2; exit 1; }
 python3 Scripts/test-bootstrap.py
+python3 Scripts/test-direct-keyboard-patch.py
 python3 Scripts/generate-quick-launch.py --check
 python3 Scripts/bootstrap.py
 export RUSTUP_TOOLCHAIN=1.95.0

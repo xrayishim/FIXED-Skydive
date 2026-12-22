@@ -1,4 +1,4 @@
-# Mobile message review — experimental build 78
+# Mobile text editing — experimental build 79
 
 This is a modified copy of the WireGuard experimental source at
 commit `1f26b54e2a99138ddcc600ef74f231076ba1f708`.
@@ -6,6 +6,10 @@ Original attribution and component licenses remain included.
 See [CHANGELOG.md](CHANGELOG.md) for the changes.
 
 ## What changed
+
+- New in 0.30.3: select all in a focused editable field, directly replace the selection, or erase a bounded suffix without screen taps.
+- The PNG transport sends balanced native Indigo keyboard events without opening a persistent virtual keyboard service. This is intended to preserve the software keyboard; not verified on an iPhone.
+- The manual final send/delete review and existing provider confirmation handling remain in place.
 
 - New in 0.30.2: draft an ordinary personal message or locate one exact message for deletion. The assistant must stop and hand back control before the final send/delete. You finish manually.
 - The handoff marker goes through the ordered control stream and terminates the session without executing any input in the same command batch. It never acknowledges a service confirmation.
@@ -37,6 +41,15 @@ See [CHANGELOG.md](CHANGELOG.md) for the changes.
 - Disable Open apps directly and start a fresh session. The existing visual route should work.
 - Test a switch between two installed catalog apps and a request containing additional in-app steps.
 - If launch or phone-check fails, stop the session and record the diagnostics, without sharing credentials or pairing files.
+
+## Mobile keyboard test checklist
+
+- Type a harmless long draft in Notes; ask to replace the whole draft with new text. Check selection and exact result.
+- Ask to erase five characters. Check only the intended suffix was removed.
+- Manually type in Notes while the session is running and after stopping. Check the on-screen keyboard is available.
+- Test upper/lowercase, numbers and punctuation. Stop if text is missing or incorrect. Never replay uncertain edits.
+- If the software keyboard was already hidden by a previous build, stop it and restart the iPhone before testing the new version.
+- Real-device text transport can vary with iOS version; keep the previous working IPA for rollback.
 
 ## Message review test checklist
 

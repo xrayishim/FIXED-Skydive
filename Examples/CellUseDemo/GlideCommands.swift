@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 import CellUse
 
 struct GlideCursor {
@@ -95,8 +96,43 @@ struct GlideCursor {
             guard let n, n.isFinite, n >= 0, n < Double(limit) else { throw invalid }
             return n
         }
-        guard (command["modifiers"] as? [Any] ?? []).isEmpty else { throw invalid }
-        switch command["type"] as? String {
+        // Only the two semantic focused-text edits are allowed. Do not expose
+        // arbitrary shortcuts or newline/Return (which may submit a message).
+        let kind = command["type"] as? String
+        let mods: [String]
+        if let raw = command["modifiers"] {
+            guard let values = raw as? [String] else { throw invalid }
+            mods = values.map { $0.lowercased() }
+        } else { mods = [] }
+        let commandAliases: Set<String> = ["cmd", "command", "meta"]
+        let key = (command["key"] as? String)?.lowercased()
+        let keys = (command["keys"] as? [String])?.map { $0.lowercased() }
+        let name = (command["name"] as? String)?.lowercased()
+        guard command["keys"] == nil || keys != nil, command["name"] == nil || name != nil else { throw invalid }
+        if kind == "computer.hotkey", mods.isEmpty,
+           (keys == nil && ["select_all", "cmd+a", "command+a"].contains(name ?? "") ||
+            name == nil && keys?.count == 2 && commandAliases.contains(keys?[0] ?? "") && keys?[1] == "a") {
+            guard command["count"] == nil, command["character"] == nil else { throw invalid }
+            return .selectAllText
+        }
+        if kind == "computer.press", key == "a", mods.count == 1, commandAliases.contains(mods[0]) {
+            guard command["count"] == nil, command["character"] == nil else { throw invalid }
+            return .selectAllText
+        }
+        guard mods.isEmpty else { throw invalid }
+        if kind == "computer.press", ["backspace","delete"].contains(key ?? "") {
+            guard command["character"] == nil, command["keys"] == nil else { throw invalid }
+            let count: Int
+            if let raw = command["count"] {
+                guard let n = raw as? Int, let number = raw as? NSNumber,
+                      CFGetTypeID(number) != CFBooleanGetTypeID() else { throw invalid }
+                count = n
+            } else { count = 1 }
+            let action = PhoneAction.eraseText(count:count)
+            guard action.inputValidationError == nil else { throw invalid }
+            return action
+        }
+        switch kind {
         case "computer.move","computer.click":
             let a = try axis(command["x"],x,width)
             let b = try axis(command["y"],y,height)

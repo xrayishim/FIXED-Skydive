@@ -107,3 +107,29 @@ private func inputReadyRunner() -> (PhoneActionRunner, PhoneFrame) {
         }
     }
 }
+
+@Test @MainActor func selectAllAndBoundedEraseUseNativeKeyboardEvents() async throws {
+    var events: [PhoneInputEvent] = []
+    try await PhoneInputDelivery.deliver(.selectAllText, contextIsValid: { true },
+        send: { events.append($0) }, sleep: { _ in })
+    #expect(events == [.selectAllText])
+    events = []
+    try await PhoneInputDelivery.deliver(.eraseText(count: 5), contextIsValid: { true },
+        send: { events.append($0) }, sleep: { _ in })
+    #expect(events == Array(repeating: .backspace, count: 5))
+    events = []
+    for count in [0, 33] {
+        do {
+            try await PhoneInputDelivery.deliver(.eraseText(count: count), contextIsValid: { true },
+                send: { events.append($0) }, sleep: { _ in })
+            Issue.record("Invalid erase count accepted")
+        } catch {}
+    }
+    #expect(events.isEmpty)
+    do {
+        try await PhoneInputDelivery.deliver(.eraseText(count: 5), contextIsValid: { events.count < 2 },
+            send: { events.append($0) }, sleep: { _ in })
+        Issue.record("Continued erasing after context changed")
+    } catch {}
+    #expect(events == [.backspace, .backspace, .releaseAll])
+}

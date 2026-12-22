@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.30.3 (experimental mobile text editing)
+
+- Focused text: select-all and bounded backspace, replacing a selection directly instead of repeated screen taps.
+- PNG self-control avoids registering a persistent virtual hardware keyboard. Native Indigo key down/up pairs are tracked and released; physical iOS behavior still requires device testing.
+- Faster bounded ASCII key delivery and a fresh-screen fence after edits.
+- Message send/delete remain explicit manual review actions. Stop for provider confirmations; never claim a message was sent.
+
 ## 0.30.2 (experimental WireGuard, manual message review)
 
 - Allow ordinary unsent message drafts and locating an exact message for deletion when explicitly requested.

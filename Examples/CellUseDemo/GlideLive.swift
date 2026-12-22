@@ -822,7 +822,11 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             if kind == "computer.confirm" {
                 diagnostics.record(actionKind,.ended,since:began)
                 failure = .confirmation
-                throw GlideError("Control stopped for a request requiring confirmation. Review the action yourself; Skydive did not approve it.") }
+                let instructions = "Control stopped for review. Check the current screen before finishing the requested action yourself."
+                if leftApp, streaming, let notice = SessionNote(.help,instructions) {
+                    deliverFallbackNotification(notice,hidden:false)
+                }
+                throw GlideError(instructions) }
             if kind == "computer.hangup" {
                 diagnostics.record(actionKind,.ended,since:began)
                 stop("Voice assistant ended the call.", .hangup); return
@@ -835,6 +839,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             var tapPoint: CGPoint?
             var tapped = false
             var navigated = false
+            var editedText = false
             var verticalScroll = false
             var issue: GlideReport.Result = .paused
             let before = inputs
@@ -978,7 +983,14 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     // Never send the model a partial scroll as the next actionable view.
                     scrollInFlight = kind == "computer.scroll"
                     defer { scrollInFlight = false }
-                    let pace = navigated ? 1.0 : 0.65
+                    // Use the native edit shortcut, never visible keyboard taps.
+                    // Pace keys to avoid out-running the native worker; check
+                    // the next frame before any further action.
+                    switch action {
+                    case .typeText, .selectAllText, .eraseText: editedText = true
+                    default: break
+                    }
+                    let pace = navigated || editedText ? 1.0 : 0.65
                     try await PhoneInputDelivery.deliver(action,settleVertical:kind != "computer.hotkey",contextIsValid:{
                         self.transition == current && self.streaming && self.leftApp && model.backgrounded && model.inputReady &&
                         model.session?.id == device.id && Date().timeIntervalSince(self.frameTime) < 1.5 &&
@@ -998,7 +1010,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     lastHelp = nil
                     if note?.kind == .help || note?.kind == .done { display(nil) }
                 }
-                if (navigated || tapped) && streaming {
+                if (navigated || tapped || editedText) && streaming {
                     if note == nil {
                         display(SessionNote(.progress,verticalScroll ? "Scrolling…" : "Checking the screen…"))
                     }

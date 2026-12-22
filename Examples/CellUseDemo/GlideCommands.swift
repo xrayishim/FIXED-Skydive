@@ -2,6 +2,18 @@ import Foundation
 import CoreFoundation
 import CellUse
 
+// An exact local-only command; never turn this marker into keyboard input.
+enum ScreenshotCommand {
+    static let token = "[[skydive:screenshot]]"
+
+    static func requested(_ command: [String:Any]) -> Bool {
+        command["type"] as? String == "computer.text" &&
+        command["text"] as? String == token &&
+        Set(command.keys).isSubset(of:["type","text","modifiers"]) &&
+        (command["modifiers"] == nil || (command["modifiers"] as? [Any])?.isEmpty == true)
+    }
+}
+
 struct GlideCursor {
     let width: Int
     let height: Int
@@ -15,9 +27,9 @@ struct GlideCursor {
     }
 
     // The listening surface has no remote tap targets. Only a navigation
-    // request may leave it. Keep all text and touch input outside the app.
+    // request may leave it. A screenshot is a local save, not touch or text input.
     static func permitsCommand(_ command: [String:Any], outsideApp: Bool) -> Bool {
-        if outsideApp || requestsHome(command) { return true }
+        if outsideApp || requestsHome(command) || ScreenshotCommand.requested(command) { return true }
         switch command["type"] as? String {
         case "computer.inspect", "computer.wait", "computer.sleep": return true
         default: return false

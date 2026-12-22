@@ -106,6 +106,26 @@ for invalid in ["[[skydive:routine]]","[[skydive:clock]] trailing","[[skydive:sh
     rejected(cmd)
 }
 precondition(QuickLaunch.parse(["type":"computer.text","text":"[[skydive:instagram]]","count":2]) == nil)
+let screenshotMarker: [String:Any] = ["type":"computer.text","text":ScreenshotCommand.token]
+precondition(ScreenshotCommand.requested(screenshotMarker))
+precondition(GlideCursor.permitsCommand(screenshotMarker,outsideApp:false))
+precondition(QuickLaunch.parse(screenshotMarker) == nil)
+rejected(screenshotMarker)
+for token in ["[[SKYDIVE:SCREENSHOT]]","[[skydive:screenshot]] trailing","[[skydive:screenshot]][[skydive:instagram]]"] {
+    let command = ["type":"computer.text","text":token]
+    precondition(!ScreenshotCommand.requested(command))
+    precondition(!GlideCursor.permitsCommand(command,outsideApp:false))
+    rejected(command)
+}
+let invalidScreenshotExtras: [[String:Any]] = [["count":2],["key":"return"],["modifiers":["cmd"]],["name":"screenshot"]]
+for extra in invalidScreenshotExtras {
+    let command = screenshotMarker.merging(extra) { _, new in new }
+    precondition(!ScreenshotCommand.requested(command))
+    rejected(command)
+}
+precondition(ScreenshotCommand.requested(screenshotMarker.merging(["modifiers":[String]()]) { _, new in new }))
+precondition(!ScreenshotCommand.requested(["type":"computer.ink","text":ScreenshotCommand.token]))
+precondition(!ScreenshotCommand.requested(["type":"computer.text","text":"take a screenshot"]))
 rejected(ink)
 for (prefix,kind) in [("[done]",SessionNote.Kind.done),("[help]",.help)] {
     let result = SessionNote.ink(["type":"computer.ink","tool":"text1","text":prefix+" Test"])

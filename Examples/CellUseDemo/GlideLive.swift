@@ -850,6 +850,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             ReplyInbox.shared.receive(SavedReply(id:UUID(),date:Date(),note:reply))
         }
         defer { flushReply() }
+        var screenshotAttempted = false
         for (index,item) in updates.enumerated() {
             try Task.checkCancellation()
             guard let id = item["command_id"] as? String, !id.isEmpty,
@@ -859,8 +860,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             if kind != "computer.ink" { flushReply() }
             let began = ProcessInfo.processInfo.systemUptime
             let launch = QuickLaunch.parse(body)
+            let screenshot = ScreenshotCommand.requested(body)
             let actionKind: GlideReport.Kind
-            if let launch { actionKind = launch == .routine ? .shortcut : .launch }
+            if screenshot { actionKind = .screenshot }
+            else if let launch { actionKind = launch == .routine ? .shortcut : .launch }
             else { actionKind = GlideCursor.requestsHome(body) ? .home : .init(command:kind) }
             // Text replies never enter the touch or keyboard decoder.
             if kind == "computer.ink" || kind == "computer.annotations.clear" {
@@ -947,6 +950,24 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     try await Task.sleep(for:.seconds(min(2,max(0,seconds))))
                 } else if kind == "computer.inspect" {
                     // Frames are sent continuously by the capture task.
+                } else if screenshot {
+                    issue = checking ? .safetyCheck : .inputUnavailable
+                    guard !screenshotAttempted else { throw GlideError("Only one screenshot per request.") }
+                    screenshotAttempted = true
+                    guard !checking, !touching, cursor.dragStart == nil, feedback.pending == nil,
+                          let device, model.inputReady, model.session?.id == device.id,
+                          let frame = model.latestFrame, valid(frame),
+                          frame.metadata.receivedAt > max(lastAction,shareAfter),
+                          frameTime.timeIntervalSinceNow >= -1.5 else {
+                        throw GlideError("Couldn’t capture the current screen. Try again.")
+                    }
+                    issue = .deliveryFailed
+                    try Task.checkCancellation()
+                    try await PhoneScreenshot.save(frame.image)
+                    try Task.checkCancellation()
+                    if transition == current, acceptsRemoteInput(arrival:arrival) {
+                        display(SessionNote(.reply,"Screenshot saved to Photos."),arrival:arrival)
+                    }
                 } else if let events = try cursor.contact(body) {
                     issue = checking ? .safetyCheck : .inputUnavailable
                     guard !checking, leftApp, model.backgrounded, let device, model.inputReady,
@@ -1110,7 +1131,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                 }
             } catch {
                 try Task.checkCancellation()
-                cancelContact()
+                if !screenshot { cancelContact() }
                 if let delivery = error as? PhoneInputDelivery.Failure {
                     switch delivery {
                     case .contextChanged: issue = .contextChanged
@@ -1118,7 +1139,11 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     }
                 }
                 diagnostics.record(actionKind,issue,since:began,arrival:arrival,scroll:scrollStep,link:linkPath,pickupMs:pickupMs,serviceMs:serviceMs)
-                if launch == nil && acceptsRemoteInput(arrival:arrival) && !checking {
+                if screenshot && acceptsRemoteInput(arrival:arrival) && !checking {
+                    let message = (error as? PhoneScreenshot.SaveError)?.localizedDescription
+                        ?? "Couldn’t save the screenshot. Try again."
+                    display(SessionNote(.help,message),arrival:arrival)
+                } else if launch == nil && acceptsRemoteInput(arrival:arrival) && !checking {
                     switch issue {
                     case .unsupported, .invalidAction: display(SessionNote(.help,"I can’t perform that action on this iPhone."))
                     case .deliveryFailed, .inputUnavailable: display(SessionNote(.help,"I couldn’t control this screen. Try again."))

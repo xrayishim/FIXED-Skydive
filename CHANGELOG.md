@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.30.8 (mobile voice screenshots)
+
+- Say “take a screenshot” in phone control to save the current full-resolution captured frame as a PNG in Photos.
+- Grant add-only Photos access once in Skydive Settings. No permission prompts, keyboard events, navigation, or session restart are initiated by the screenshot action.
+- Preserve existing sharing, frame-freshness, safety and confirmation fences. Report the save result locally; do not retry automatically. No new upload endpoint or PC control changes. Device validation pending.
+
 ## 0.30.7 (Windows floating status pill)
 
 - Redesign the Windows companion with a blue-and-white setup panel and a draggable navy status pill that collapses automatically when paired; expand without restarting, view time remaining and stop from either size.

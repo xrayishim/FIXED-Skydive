@@ -434,6 +434,7 @@ private struct SkydiveSettings: View {
                 } footer: {
                     Text("When on, Skydive asks for a spoken yes or no before sending or deleting a requested message. This does not pause the session. Turning it off skips only Skydive’s optional prompt; service and iOS confirmations still apply.")
                 }
+                ScreenshotPermissionSection()
                 ReplyPreferences()
                 Section {
                     Button { checkingPhone = true } label: {

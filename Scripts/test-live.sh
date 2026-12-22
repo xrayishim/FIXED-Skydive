@@ -277,6 +277,23 @@ precondition(ReplyPipeline.nextInkCoalesces(in:batchUpdates,after:0,receipts:see
 precondition(!ReplyPipeline.nextInkCoalesces(in:batchUpdates,after:0,receipts:seenReceipts,allowed:false))
 precondition(!ReplyPipeline.nextInkCoalesces(in:batchUpdates,after:2,receipts:seenReceipts,allowed:true))
 precondition(!ReplyPipeline.nextInkCoalesces(in:batchUpdates,after:3,receipts:seenReceipts,allowed:true))
+// Message review markers must be exact feedback, and must stay on the ordered stream.
+for (marker,expected) in [("[[skydive:review-send]]",MessageReviewHandoff.send),
+                          ("[[skydive:review-delete]]",.delete)] {
+    let command: [String:Any] = ["type":"computer.ink","tool":"text1","text":marker]
+    precondition(MessageReviewHandoff.parse(command) == expected)
+    let update: [String:Any] = ["op":"ready","command_id":"review","command":command]
+    let tap: [String:Any] = ["op":"ready","command_id":"tap","command":["type":"computer.click","x":10,"y":10]]
+    precondition(MessageReviewHandoff.requested(in:[tap,update]) == expected)
+    let data = try JSONSerialization.data(withJSONObject:["type":"computer.commands","updates":[update]])
+    precondition(ReplyPipeline.extractFastFeedback(from:data) == nil)
+    let mixed = try JSONSerialization.data(withJSONObject:["type":"computer.commands","updates":[tap,update,tap]])
+    precondition(ReplyPipeline.extractFastFeedback(from:mixed) == nil)
+    precondition(MessageReviewHandoff.parse(["type":"computer.text","text":marker]) == nil)
+    precondition(MessageReviewHandoff.parse(["type":"computer.ink","tool":"text1","text":"Quoted " + marker]) == nil)
+    precondition(MessageReviewHandoff.requested(in:[["op":"pending","command_id":"review","command":command]]) == nil)
+}
+print("Message-review parsing and ordered handoff checks passed")
 // Off-main-actor fast-path classification for pure reply / label messages.
 let pureInkJSON = Data(#"{"type":"computer.commands","updates":[{"op":"ready","command_id":"r1","command":{"type":"computer.ink","tool":"text1","text":"Part A"}},{"op":"ready","command_id":"r2","command":{"type":"computer.ink","tool":"text","text":"Part B"}},{"op":"ready","command_id":"r3","command":{"type":"computer.annotations.clear"}}]}"#.utf8)
 guard case .inkBatch(let fastCmds) = ReplyPipeline.extractFastFeedback(from:pureInkJSON) else { fatalError("Expected fast ink batch") }

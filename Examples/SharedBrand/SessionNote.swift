@@ -71,6 +71,35 @@ struct SessionNote: Codable, Hashable, Sendable {
     }
 }
 
+// Explicit model feedback can request a manual handoff, never authorize input.
+// Exact markers are not saved to reply history and never enter the touch decoder.
+enum MessageReviewHandoff: String, Sendable {
+    case send = "[[skydive:review-send]]"
+    case delete = "[[skydive:review-delete]]"
+
+    static func parse(_ body: [String:Any]) -> Self? {
+        guard let note = SessionNote.ink(body), note.kind == .reply else { return nil }
+        return Self(rawValue:note.text)
+    }
+
+    static func requested(in updates: [[String:Any]]) -> Self? {
+        for item in updates {
+            guard item["op"] as? String == "ready",
+                  let id = item["command_id"] as? String, !id.isEmpty,
+                  let body = item["command"] as? [String:Any] else { continue }
+            if let review = parse(body) { return review }
+        }
+        return nil
+    }
+
+    var instructions: String {
+        switch self {
+        case .send: "Control stopped. Check the recipient and draft. Tap Send yourself if correct."
+        case .delete: "Control stopped. Check the exact message and delete it yourself if correct."
+        }
+    }
+}
+
 struct SavedReply: Identifiable, Codable, Hashable, Sendable {
     let id: UUID
     let date: Date
@@ -115,7 +144,7 @@ enum ControlIssue: String, Codable, Sendable {
         case .interrupted: "Resume in Skydive when your audio is available."
         case .disconnected: "Open Skydive to reconnect this iPhone."
         case .service: "Check your network and start another session."
-        case .confirmation: "Review the action on your iPhone before continuing."
+        case .confirmation: "Control stopped. Review the action on your iPhone; finish it yourself only if correct."
         }
     }
 }

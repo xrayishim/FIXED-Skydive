@@ -29,7 +29,7 @@ See [BUILD-AND-TEST.md](BUILD-AND-TEST.md) for the direct-launch expansion, Wind
 Skydive lets you talk to your iPhone across apps. It shares the screen and microphone with OpenAI, then translates the assistant’s commands into taps, swipes, typing, and Home presses. Once you’ve installed and paired the app, you can unplug the Mac.
 
 > [!NOTE]
-> **Unofficial iOS client · experimental v0.30.1 · Build 77**<br>
+> **Unofficial iOS client · experimental v0.30.2 · Build 78**<br>
 > This independent project has no affiliation with or endorsement from OpenAI or Apple. It requires a ChatGPT account with Skydive access. The connection is experimental, and service changes can break sign-in or live sessions.
 
 ## First session
@@ -92,6 +92,12 @@ Try “Open Instagram”, “Open Snapchat”, “Open TikTok”, “Open YouTub
 Use **Settings → Open apps directly** to turn this feature on or off. The catalog is built from [Config/quick-launch-apps.json](Config/quick-launch-apps.json). The app does not scan or upload installed-app lists; the existing AI session receives only the static supported-name/token catalog as part of its instructions. Bundle identifiers are best-effort and may differ by region or version. **Usage & history** separates time waiting for a launch request to be picked up, time spent in the app service and time waiting for the next screen.
 
 For a fixed alarm routine, create a shortcut called **Skydive Alarms** in Apple Shortcuts. Choose your usual alarms and set the action to **Turn On** so running it twice doesn’t turn them off. Test it, then enable **Settings → Use my alarm shortcut**. Say “Run my alarm shortcut” from the listening screen. Only enable this if you trust the shortcut, since it can run all its actions. Skydive sends no parameters and allows one attempt per session. Requests for specific time ranges still use visual control in Clock.
+
+## Messages: review before sending or deleting
+
+Ask Skydive to prepare an ordinary message for a clearly identified recipient, or to find one exact message you want to delete. The phone assistant can navigate and draft, but the final send or delete stays in your hands. When the requested draft or message is ready, Skydive ends the session and hands control back to you. Review the actual screen and finish manually only if correct. Start another session when ready.
+
+The Dynamic Island shows that confirmation is needed; if notifications are authorized, a fixed review reminder may also appear. A handoff does not prove that the correct draft or message is visible. Provider safety blocks and confirmation requests can still stop the session. This feature does not add a way to override them.
 
 ## Privacy and control
 

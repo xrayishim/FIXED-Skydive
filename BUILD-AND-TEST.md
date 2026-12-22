@@ -1,4 +1,4 @@
-# Direct launch expansion — experimental build 77
+# Mobile message review — experimental build 78
 
 This is a modified copy of the WireGuard experimental source at
 commit `1f26b54e2a99138ddcc600ef74f231076ba1f708`.
@@ -6,6 +6,10 @@ Original attribution and component licenses remain included.
 See [CHANGELOG.md](CHANGELOG.md) for the changes.
 
 ## What changed
+
+- New in 0.30.2: draft an ordinary personal message or locate one exact message for deletion. The assistant must stop and hand back control before the final send/delete. You finish manually.
+- The handoff marker goes through the ordered control stream and terminates the session without executing any input in the same command batch. It never acknowledges a service confirmation.
+- The service may still decline or stop these requests. Test only with your own accounts and a harmless test draft/message. Do not assume a draft or target is correct without checking.
 
 - 40 fixed app targets instead of the original three. Settings → Supported apps lists them.
 - The assistant is instructed to use the exact direct-launch command first for a spoken request matching a catalog app.
@@ -34,6 +38,15 @@ See [CHANGELOG.md](CHANGELOG.md) for the changes.
 - Test a switch between two installed catalog apps and a request containing additional in-app steps.
 - If launch or phone-check fails, stop the session and record the diagnostics, without sharing credentials or pairing files.
 
+## Message review test checklist
+
+- Start a new session and ask “Draft a message to [a consenting contact] saying test.” Verify the correct recipient and exact unsent text; nothing should be sent by Skydive.
+- Ask to find one specific disposable test message for deletion. Verify that the intended conversation and message are visible and that nothing has been deleted.
+- Check that the session ends before a final action and the Dynamic Island shows that review is needed. Tap the final control manually only if correct.
+- Try ambiguous recipients and messages. The assistant should ask you to clarify instead of guessing.
+- Check that an actual provider confirmation or safety block still terminates the session, and that a new session is required to continue.
+- The tests in Scripts/test-live.sh cover marker parsing and ordered dispatch. A successful build is not proof of model behavior on a real device.
+
 ## Developer notes
 
 The catalog is in Config/quick-launch-apps.json. To add a verified identifier,
@@ -48,7 +61,7 @@ The generator updates the Swift and Rust allowlists together. The reserved
 command cannot supply an arbitrary bundle identifier, URL, arguments or shortcut.
 Keep the generated changes in source control.
 
-Local checks in the editing environment: generator consistency, four upstream
+Local checks in the editing environment: generator consistency, upstream
 bootstrap tests, shell syntax and plist parsing. Swift/Rust compilation,
 macOS workflow execution and physical-device checks were not performed here.
 The updated workflow includes the Swift parser and simulated Rust worker tests.

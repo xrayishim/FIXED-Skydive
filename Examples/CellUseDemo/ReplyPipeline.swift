@@ -135,6 +135,8 @@ enum ReplyPipeline {
                   let body = item["command"] as? [String: Any],
                   let kind = body["type"] as? String else { return nil }
             if kind == "computer.ink" {
+                // Handoffs must run on the ordered control stream, not the reply pump.
+                if MessageReviewHandoff.parse(body) != nil { return nil }
                 commands.append(InkCommand(id: id, isClear: false, note: SessionNote.ink(body)))
             } else if kind == "computer.annotations.clear" {
                 commands.append(InkCommand(id: id, isClear: true, note: nil))

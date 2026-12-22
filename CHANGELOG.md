@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.30.2 (experimental WireGuard, manual message review)
+
+- Allow ordinary unsent message drafts and locating an exact message for deletion when explicitly requested.
+- Hand back control before the final send or delete action; stop the live session and discard all input in a handoff batch.
+- Keep server safety blocks and confirmation requests terminal. No automatic final send or delete.
+- Keep the 40-app direct-launch catalog, WireGuard, pairing and account code unchanged.
+
 ## 0.30.1 (experimental WireGuard, direct-launch expansion)
 
 - Expanded the original fixed app catalog from 3 to 40 targets and instructed the assistant to attempt direct launch first.

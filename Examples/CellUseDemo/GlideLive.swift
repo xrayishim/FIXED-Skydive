@@ -757,6 +757,18 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         }
         var results = [[String:Any]]()
         let updates = (event["updates"] as? [[String:Any]] ?? []).filter { $0["op"] as? String == "ready" }
+        // A review marker is a terminal local handoff, not a confirmation receipt.
+        // Reject all input in that batch, even commands queued BEFORE the marker.
+        // Stop tears down the data channel and media; no queued tap is replayed.
+        if let review = MessageReviewHandoff.requested(in:updates) {
+            guard streaming, arrival >= acceptingNotesSince else { return }
+            diagnostics.record(.confirm,.ended,since:ProcessInfo.processInfo.systemUptime,arrival:arrival)
+            if leftApp, let notice = SessionNote(.help,review.instructions) {
+                deliverFallbackNotification(notice,hidden:false)
+            }
+            stop(review.instructions,.confirmation)
+            return
+        }
         var batchReply: SessionNote?
         func flushReply() {
             guard let reply = batchReply else { return }
@@ -810,7 +822,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             if kind == "computer.confirm" {
                 diagnostics.record(actionKind,.ended,since:began)
                 failure = .confirmation
-                throw GlideError("Stopped for a request requiring confirmation.") }
+                throw GlideError("Control stopped for a request requiring confirmation. Review the action yourself; Skydive did not approve it.") }
             if kind == "computer.hangup" {
                 diagnostics.record(actionKind,.ended,since:began)
                 stop("Voice assistant ended the call.", .hangup); return

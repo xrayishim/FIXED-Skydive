@@ -45,7 +45,9 @@ class WindowsUISmoke(unittest.TestCase):
             # Simulate a local bridge connection without opening a listener,
             # sharing a screen, or executing computer input.
             view.bridge.arm()
-            view.bridge.session="test-session"
+            # Use the real start transition so the lease has a valid last_seen.
+            with patch.object(view.bridge.desktop,"unlocked",return_value=True):
+                session=view.bridge.start()["session"]
             view.state="pair"
             view.update()
             self.assertFalse(view.expanded)
@@ -53,9 +55,9 @@ class WindowsUISmoke(unittest.TestCase):
             self.assertEqual(view.size,(374,70))
             view.toggle(True)
             self.assertEqual(view.size,(420,326))
-            self.assertEqual(view.bridge.session,"test-session")
+            self.assertEqual(view.bridge.session,session)
             view.toggle(False)
-            self.assertEqual(view.bridge.session,"test-session")
+            self.assertEqual(view.bridge.session,session)
             view.stop()
             self.assertEqual(view.state,"off")
             self.assertIsNone(view.bridge.session)

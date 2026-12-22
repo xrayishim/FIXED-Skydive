@@ -86,6 +86,17 @@ struct GlideCursor {
         return action
     }
 
+    // The 24-unit vertical-only scroll is reserved for a single full-screen
+    // video page. Ordinary list magnitudes 2/8/20 retain their original
+    // controlled gestures. No app-state guess or automatic repeat is needed.
+    static func isVideoPageScroll(_ command: [String:Any]) -> Bool {
+        guard command["type"] as? String == "computer.scroll",
+              command["modifiers"] == nil || (command["modifiers"] as? [String])?.isEmpty == true else { return false }
+        let dx = (command["dx"] ?? command["delta_x"]) as? Double ?? 0
+        let dy = (command["dy"] ?? command["delta_y"] ?? command["y"]) as? Double ?? 0
+        return dx == 0 && abs(dy) == 24
+    }
+
     mutating func decode(_ command: [String:Any]) throws -> PhoneAction? {
         let invalid = GlideError("Unsupported control request")
         func axis(_ value: Any?, _ previous: Double?, _ limit: Int) throws -> Double? {
@@ -170,6 +181,13 @@ struct GlideCursor {
             // One bounded gesture per fresh screen. The list's content
             // displacement can differ from finger travel on iOS.
             guard dy != 0 else { throw invalid }
+            if Self.isVideoPageScroll(command) {
+                // Keep away from the status area, home indicator and Reels'
+                // right-hand action buttons. Travel 72% of the display.
+                let start = dy < 0 ? 0.86 : 0.14
+                let end = dy < 0 ? 0.14 : 0.86
+                return .swipe(fromX:0.46,fromY:start,toX:0.46,toY:end,duration:0.24)
+            }
             let distance: Double
             switch abs(dy) {
             case ...3: distance = 0.08
@@ -224,11 +242,11 @@ struct NavigationFeedback {
     private(set) var tap = false
     private(set) var target: CGPoint?
 
-    mutating func began(at lift: Date, vertical: Bool = false, tap: Bool = false, target: CGPoint? = nil) {
+    mutating func began(at lift: Date, vertical: Bool = false, tap: Bool = false, target: CGPoint? = nil, videoPage: Bool = false) {
         self.target = target
         self.tap = tap
         pending = lift
-        self.vertical = vertical
+        self.vertical = vertical && !videoPage
     }
 
     func canSample(previous: Date, frame: Date) -> Bool {

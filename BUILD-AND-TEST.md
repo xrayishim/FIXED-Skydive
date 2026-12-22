@@ -1,4 +1,4 @@
-# Mobile voice confirmation — experimental build 80
+# Full-screen video scrolling — experimental build 81
 
 This is a modified copy of the WireGuard experimental source at
 commit `1f26b54e2a99138ddcc600ef74f231076ba1f708`.
@@ -6,6 +6,8 @@ Original attribution and component licenses remain included.
 See [CHANGELOG.md](CHANGELOG.md) for the changes.
 
 ## What changed
+
+- New in 0.30.5: full-screen video scroll uses a dedicated 72% quick-release swipe (dy -24/24), rather than a tiny list scroll. It waits for fresh post-lift frames without waiting for a playing video to become still. Regular comments and list scrolling retain their old behavior.
 
 - New in 0.30.4: optional voice yes/no confirmation under Settings → Confirm message actions. The ordinary prompt does not stop or pause the call. Disabling it skips only this extra prompt; provider and iOS confirmations remain independent.
 - A mandatory provider confirmation is rejected and remote input is held without deliberately closing the voice peer. Finish manually if appropriate, then return to Skydive and tap Resume control. Screen and microphone remain shared until paused or stopped. The provider can independently close the session; safety blocks remain terminal.
@@ -62,6 +64,15 @@ See [CHANGELOG.md](CHANGELOG.md) for the changes.
 - A mandatory provider confirmation must never produce an approval receipt. Verify no tap in the same batch runs, remote control is held, and the voice connection remains active if the provider permits. Finish manually only if appropriate, return to Skydive and tap Resume control; issue a new unrelated instruction. Do not retry a blocked action.
 - Provider safety blocks and independent service termination remain terminal.
 - The parser tests cover local prompt selection, provider-batch detection and the stale-input fence; the spoken interaction and service behavior still require testing on an iPhone.
+
+## Video feed test checklist
+
+- Start a fresh session in TikTok's full-screen video feed. Say “next video” once. Verify that precisely one video advances.
+- Say “previous video”; verify the reverse gesture.
+- Repeat on Instagram Reels and YouTube Shorts. Check continuous video playback does not trigger an unnecessary screen-settling wait.
+- Open comments and an ordinary Instagram list/timeline. Verify normal scrolls still use fine/normal/large controlled gestures.
+- Test cancellation or loss of the input service mid-gesture; no duplicate or uncertain swipe should be replayed.
+- Unit tests cover flick endpoints, prompt release, input validation and the fresh-screen fence. Real device behavior requires testing.
 
 ## Developer notes
 

@@ -27,6 +27,28 @@ for (magnitude, distance) in [(1.0,0.08),(3,0.08),(4,0.25),(8,0.25),(12,0.25),(1
         precondition(abs(abs(end-start) - distance) < 0.0001 && start+end == 1)
     }
 }
+// Reserved full-screen video gesture: one deliberate 72% flick in either direction.
+for dy in [-24.0,24.0] {
+    let command: [String:Any] = ["type":"computer.scroll","dy":dy,"dx":0]
+    precondition(GlideCursor.isVideoPageScroll(command))
+    guard case let .swipe(x,y,ex,ey,duration) = try cursor.decode(command) else { fatalError("Expected page swipe") }
+    precondition(x == 0.46 && ex == 0.46 && abs(abs(ey-y)-0.72) < 0.0001 && duration == 0.24)
+    precondition((ey < y) == (dy < 0))
+}
+precondition(!GlideCursor.isVideoPageScroll(["type":"computer.scroll","dy":2]))
+precondition(!GlideCursor.isVideoPageScroll(["type":"computer.scroll","dy":20]))
+precondition(!GlideCursor.isVideoPageScroll(["type":"computer.scroll","dy":24,"dx":1]))
+precondition(!GlideCursor.isVideoPageScroll(["type":"computer.scroll","dy":24,"modifiers":["cmd"]]))
+var videoFeedback = NavigationFeedback()
+let videoLift = Date(timeIntervalSinceReferenceDate:500)
+videoFeedback.began(at:videoLift,vertical:true,videoPage:true)
+precondition(!videoFeedback.vertical)
+precondition(!videoFeedback.ready(previous:videoLift+0.01,frame:videoLift+0.20))
+precondition(videoFeedback.ready(previous:videoLift+0.20,frame:videoLift+0.40))
+precondition(!videoFeedback.accepts(arrival:1,kind:"computer.scroll"))
+videoFeedback.published(at:2)
+precondition(!videoFeedback.accepts(arrival:1.9,kind:"computer.scroll"))
+precondition(videoFeedback.accepts(arrival:2.1,kind:"computer.scroll"))
 rejected(["type":"computer.scroll","dy":0])
 rejected(["type":"computer.scroll","dy":Double.infinity])
 rejected(["type":"computer.scroll","dx":Double.nan])

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.30.5 (experimental full-screen video scrolling)
+
+- Reserve a one-page video scroll (dy ±24): long 72% center-left linear flick, nominal 240 ms, prompt release.
+- Voice instructions distinguish TikTok/Reels/Shorts from comments and ordinary lists; list scroll mappings stay unchanged.
+- Keep the fresh-screen fence after a page swipe but omit still-pixel list settling, since video keeps playing. No automatic repeats.
+- Preserve message confirmation preferences, keyboard lifecycle, pairing, and all action gates. Physical-device swipe behavior remains to be tested.
+
 ## 0.30.4 (experimental voice message confirmation)
 
 - Settings → Confirm message actions (on by default): ask one spoken yes/no before an explicit ordinary message send or exact single-message deletion. Off skips the extra local prompt.

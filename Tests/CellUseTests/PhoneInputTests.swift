@@ -133,3 +133,45 @@ private func inputReadyRunner() -> (PhoneActionRunner, PhoneFrame) {
     } catch {}
     #expect(events == [.backspace, .backspace, .releaseAll])
 }
+
+@Test @MainActor func videoPageUsesLongLinearFlickAndPromptRelease() async throws {
+    for up in [true,false] {
+        let fromY = up ? 0.86 : 0.14
+        let toY = up ? 0.14 : 0.86
+        let action = PhoneAction.swipe(fromX:0.46,fromY:fromY,toX:0.46,toY:toY,duration:0.24)
+        var events: [PhoneInputEvent] = []
+        var delays: [Double] = []
+        try await PhoneInputDelivery.deliver(action,settleVertical:true,videoPage:true,
+            contextIsValid:{ true },send:{ events.append($0) },sleep:{ delays.append($0) })
+        #expect(events.count == 12)
+        #expect(events.first == .touch(x:0.46,y:fromY,phase:.began))
+        #expect(events.suffix(2).elementsEqual([.touch(x:0.46,y:toY,phase:.moved),
+                                               .touch(x:0.46,y:toY,phase:.ended)]))
+        #expect(delays.count == 11)
+        #expect(delays.last == 0.012)
+        #expect(abs(delays.reduce(0,+) - 0.252) < 0.000001)
+        for index in 1...10 {
+            guard case let .touch(x,y,phase) = events[index] else { Issue.record("Missing move"); return }
+            #expect(phase == .moved && x == 0.46)
+            #expect(abs(y-(fromY+(toY-fromY)*Double(index)/10)) < 0.000001)
+        }
+    }
+}
+
+@Test @MainActor func videoFlickRejectsShortGestureAndReleasesOnCancellation() async throws {
+    var events: [PhoneInputEvent] = []
+    let invalid = PhoneAction.swipe(fromX:0.46,fromY:0.54,toX:0.46,toY:0.46,duration:0.24)
+    do {
+        try await PhoneInputDelivery.deliver(invalid,videoPage:true,contextIsValid:{ true },
+            send:{ events.append($0) },sleep:{ _ in })
+        Issue.record("Tiny swipe accepted as video page")
+    } catch {}
+    #expect(events.isEmpty)
+    let valid = PhoneAction.swipe(fromX:0.46,fromY:0.86,toX:0.46,toY:0.14,duration:0.24)
+    do {
+        try await PhoneInputDelivery.deliver(valid,videoPage:true,contextIsValid:{ events.count < 3 },
+            send:{ events.append($0) },sleep:{ _ in })
+        Issue.record("Continued flick after cancellation")
+    } catch {}
+    #expect(events.count == 4 && events.last == .releaseAll)
+}

@@ -918,6 +918,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
             var navigated = false
             var editedText = false
             var verticalScroll = false
+            var videoPageScroll = false
             var issue: GlideReport.Result = .paused
             let before = inputs
             var receipt: [String:Any] = ["command_id":id,"status":"succeeded"]
@@ -1046,6 +1047,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     if case let .tap(x,y) = action { tapped = true; tapPoint = CGPoint(x:x,y:y) }
                     let size = originalSize
                     issue = .deliveryFailed
+                    videoPageScroll = GlideCursor.isVideoPageScroll(body)
                     if case let .swipe(x,y,endX,endY,_) = action {
                         navigated = true
                         if kind == "computer.scroll" {
@@ -1068,7 +1070,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     default: break
                     }
                     let pace = navigated || editedText ? 1.0 : 0.65
-                    try await PhoneInputDelivery.deliver(action,settleVertical:kind != "computer.hotkey",contextIsValid:{
+                    try await PhoneInputDelivery.deliver(action,settleVertical:kind != "computer.hotkey",videoPage:videoPageScroll,contextIsValid:{
                         self.transition == current && self.streaming && self.leftApp && model.backgrounded && model.inputReady &&
                         model.session?.id == device.id && Date().timeIntervalSince(self.frameTime) < 1.5 &&
                         model.latestFrame.map(self.valid) == true
@@ -1091,7 +1093,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
                     if note == nil {
                         display(SessionNote(.progress,verticalScroll ? "Scrolling…" : "Checking the screen…"))
                     }
-                    feedback.began(at:lastAction,vertical:verticalScroll,tap:tapped,target:tapPoint)
+                    // Playing video is never pixel-still; use the fresh-frame
+                    // navigation fence, not the list-motion detector for this flick.
+                    feedback.began(at:lastAction,vertical:verticalScroll,tap:tapped,target:tapPoint,videoPage:videoPageScroll)
                     if navigated { cursor = GlideCursor(width:cursor.width,height:cursor.height) }
                     // Wait for a post-input image before acknowledging a tap or lift. If
                     // capture stalls, retain the guard against stale input.

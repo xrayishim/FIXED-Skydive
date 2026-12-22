@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.30.11 (on-device Free voice mode)
+- Separate local English speech recognition and exact command routing; no OpenAI login, paid model, API key or cloud fallback.
+- Supports the existing direct-launch catalog, home, scrolling/video paging, screenshots, device levels and bounded focused text edits.
+- Say “Skydive” before each command. No general AI reasoning, automatic message sending, or free Windows control.
+- Existing ChatGPT phone and Windows modes remain unchanged.
+
 ## 0.30.10 (remember Windows PC)
 
 - Optional 12-hour local reconnect window, explicitly enabled on the visible Windows companion; QR secret is rotated on first successful connection.

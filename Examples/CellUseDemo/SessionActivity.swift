@@ -52,13 +52,14 @@ import Foundation
         }
     }
 
-    func start() {
+    func start(local: Bool = false) {
         sessionActive = true
         startRetry?.cancel()
         startRetry = nil
         if Self.isLive(current) { return }
         detachDeadActivity()
         state = .init()
+        state.localMode = local
         dispatch.clearAlertState()
         if !requestActivity() {
             scheduleStartRetry()

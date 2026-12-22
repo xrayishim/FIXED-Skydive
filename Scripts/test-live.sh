@@ -79,6 +79,23 @@ precondition(Set(QuickLaunch.directApps.compactMap(\.pairedTarget)).count == Qui
 precondition(Set(QuickLaunch.directApps.compactMap(\.launchToken)).count == QuickLaunch.directApps.count)
 precondition(QuickLaunch.routineURL.absoluteString == "shortcuts://run-shortcut?name=Skydive%20Alarms")
 print("App link routes, opt-in, foreground, retry and reply isolation passed")
+// Free mode is an independent exact-match router: no account or web service.
+precondition(FreeCommand.parse("Skydive, open Spotify") == .launch(.spotify))
+precondition(FreeCommand.parse("Sky Dive open Apple Maps") == .launch(.maps))
+precondition(FreeCommand.parse("Skydive open Tik Tok") == .launch(.tiktok))
+precondition(FreeCommand.parse("Skydive next video") == .scroll(-24))
+precondition(FreeCommand.parse("Skydive scroll up") == .scroll(20))
+precondition(FreeCommand.parse("Skydive set brightness to fifty percent") == .level(.init(target:.brightness,change:.set(50))))
+precondition(FreeCommand.parse("Skydive set volume to 25%") == .level(.init(target:.volume,change:.set(25))))
+precondition(FreeCommand.parse("Skydive take a screenshot") == .screenshot)
+precondition(FreeCommand.parse("Skydive type Hello there") == .edit(.typeText("Hello there")))
+precondition(FreeCommand.parse("Skydive backspace 3") == .edit(.eraseText(count:3)))
+precondition(FreeCommand.parse("Skydive stop session") == .stop)
+for text in ["open Spotify", "Skydive send message", "Skydive delete messages", "Skydive open https://example.com", "Skydive open Spotify then open Mail", "Skydive set brightness to 101 percent", "Skydive backspace 99", "Skydive type " + String(repeating:"a",count:33)] {
+    precondition(FreeCommand.parse(text) == nil, "Unexpected local command")
+}
+print("Free voice command parser and bounded local controls passed")
+
 let answer = SessionNote.ink(ink)!
 precondition(answer.text == "Meet at 3." && answer.kind == .reply)
 precondition(answer.islandText == "Meet at 3.")
@@ -444,5 +461,5 @@ precondition(dispatch.canPublishWaveform(now:15.0,feedback:nil,sharingActive:tru
 dispatch.finishLoop(generation:wavePlan.generation) // Stale generation is ignored.
 print("Island routing, privacy, repeated answers, async storage, fast-path dispatch and priority scheduling passed")
 SWIFT
-swiftc -swift-version 6 -I "$tmp" -L "$tmp" -lCellUse -Xlinker -rpath -Xlinker "$tmp" Examples/SharedBrand/SessionNote.swift Examples/CellUseDemo/{GlideAccount,AccountUsage,GlideCommands,BrowserLogin,ReplyPipeline}.swift "$tmp/main.swift" -o "$tmp/check"
+swiftc -swift-version 6 -I "$tmp" -L "$tmp" -lCellUse -Xlinker -rpath -Xlinker "$tmp" Examples/SharedBrand/SessionNote.swift Examples/CellUseDemo/{GlideAccount,AccountUsage,GlideCommands,FreeCommand,BrowserLogin,ReplyPipeline}.swift "$tmp/main.swift" -o "$tmp/check"
 "$tmp/check" "$tmp/reply-store"

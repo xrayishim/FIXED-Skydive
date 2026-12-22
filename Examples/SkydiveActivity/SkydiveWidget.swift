@@ -40,7 +40,7 @@ private struct Badge: View {
                     } else if let note = context.state.feedbackNote, note.needsAlert {
                         Text(verbatim:note.text).font(.subheadline).lineLimit(3).privacySensitive()
                     } else {
-                        Text(context.state.sharingActive ? "Sharing screen and microphone" : context.state.title)
+                        Text(context.state.sharingActive ? (context.state.localMode == true ? "Listening on iPhone" : "Sharing screen and microphone") : context.state.title)
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
@@ -53,7 +53,7 @@ private struct Badge: View {
                 DynamicIslandExpandedRegion(.center) {
                     VStack(spacing:3) {
                         Text("Skydive").font(.headline)
-                        Text(context.state.title).font(.caption).foregroundStyle(.secondary)
+                        Text(context.state.localMode == true && context.state.sharingActive ? "Listening locally" : context.state.title).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
@@ -92,7 +92,8 @@ private struct Badge: View {
                     }
                     .accessibilityLabel(note.text)
                 } else if context.state.sharingActive {
-                    VoiceBars(levels:context.state.levels)
+                    if context.state.localMode == true { Image(systemName:"mic.fill").foregroundStyle(.cyan).accessibilityLabel("Listening locally") }
+                    else { VoiceBars(levels:context.state.levels) }
                 } else if context.state.phase == .ready {
                     Image(systemName:"ellipsis")
                 } else {

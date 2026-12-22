@@ -19,6 +19,12 @@ struct GlideHome: View {
     @State private var model = ProbeModel()
     @State private var account = GlideAccount()
     @State private var live = GlideLive()
+    @State private var free = FreeVoiceSession()
+    @AppStorage("skydive.freeMode") private var freeMode = false
+    @State private var freeConsent = false
+    @AppStorage("skydive.freeConsent.v1") private var freeConsentGiven = false
+    private var sessionActive: Bool { live.active || free.active }
+    private var listening: Bool { live.streaming || free.active }
     @AppStorage("glide.connectedOnce") private var returning = false
     @State private var reconnect: Task<Void,Never>?
     private var canStart: Bool { returning || model.phoneReady }
@@ -42,7 +48,9 @@ struct GlideHome: View {
     private let ink = Color(red:0.09,green:0.16,blue:0.26)
     private let blue = Color(red:0.14,green:0.35,blue:0.88)
     private var title: String {
-        if reconnect != nil { return "Getting ready…" }
+        if reconnect != nil || free.closing { return "Getting ready…" }
+        if free.active { return free.busy ? "Working" : "Listening locally" }
+        if freeMode { return canStart ? "Free voice control" : "Connect this iPhone" }
         if live.connected {
             if let issue = live.issue { return issue.title }
             if live.paused { return "Paused" }
@@ -64,7 +72,9 @@ struct GlideHome: View {
         return canStart ? "Ready to dive?" : "Connect this iPhone"
     }
     private var subtitle: String {
-        if reconnect != nil { return "Keep your iPhone upright while Skydive connects." }
+        if reconnect != nil || free.closing { return "Keep your iPhone upright while Skydive connects." }
+        if free.active { return free.message }
+        if freeMode { return "Open apps, scroll, take screenshots and adjust volume by voice. No ChatGPT account needed." }
         if let issue = live.issue { return issue.hint }
         if live.paused { return live.message }
         if let review = live.reviewMessage { return review }
@@ -78,7 +88,9 @@ struct GlideHome: View {
     }
     private var actionTitle: String {
         if reconnect != nil { return "Cancel" }
-        if live.active { return "Stop session" }
+        if sessionActive { return "Stop session" }
+        if free.closing { return "Stopping…" }
+        if freeMode { return canStart ? "Start free session" : "Set up phone control" }
         if account.busy { return "Cancel sign-in" }
         if !account.signedIn { return "Connect ChatGPT" }
         return canStart ? "Start session" : "Set up phone control"
@@ -86,26 +98,66 @@ struct GlideHome: View {
 
     private func handleShortcut() {
         guard phase == .active, SkydiveLaunch.shared.consume() else { return }
-        guard !live.active, reconnect == nil, !account.busy, !setup, !authorize,
+        guard !sessionActive, !free.closing, reconnect == nil, !account.busy, !setup, !authorize, !freeConsent,
               !share, !pcControl, !inbox.presented, page == nil else { return }
         if settings {
             settings = false
             problem = "Settings closed. Tap Start session when you’re ready."
             return
         }
-        account.restoreIfNeeded()
+        if !freeMode { account.restoreIfNeeded() }
         beginSharing()
     }
 
     private func beginSharing() {
+        if freeMode {
+            if !canStart { setup = true }
+            else if freeConsentGiven { startFreeSession() }
+            else { freeConsent = true }
+            return
+        }
         if !account.signedIn { usingCode = false; authorize = true }
         else if !canStart { setup = true }
         else if shareConsent { startSession() }
         else { share = true }
     }
 
+    private func startFreeSession() {
+        guard reconnect == nil, !pcControl, !sessionActive, !free.closing, freeMode else { return }
+        problem = ""
+        reconnect = Task { @MainActor in
+            defer { reconnect = nil }
+            do {
+                try await FreeVoiceSession.authorize()
+                try Task.checkCancellation()
+                // Permission dialogs can briefly mark the app inactive.
+                for _ in 0..<20 where phase != .active {
+                    try await Task.sleep(for:.milliseconds(100))
+                }
+                guard phase == .active else { return }
+                try await model.restorePhone()
+                guard !Task.isCancelled, phase == .active, !model.backgrounded else {
+                    if !model.closing { await model.stop() }
+                    return
+                }
+                try free.start(model)
+            } catch {
+                if !free.closing, !model.closing, model.hasSession { await model.stop() }
+                guard !Task.isCancelled else { return }
+                switch error as? GlideReconnectError {
+                case .pairing, .choose: setup = true
+                case .tunnel: problem = "Enable SkyDive in WireGuard and close other local relays."
+                case .portrait: problem = "Hold this iPhone upright and try again."
+                case .network, .unavailable: problem = "Check Wi-Fi, phone pairing and Developer Mode, then try again."
+                case .busy: problem = "Phone control is busy. Try again in a moment."
+                default: problem = error.localizedDescription
+                }
+            }
+        }
+    }
+
     private func startSession() {
-        guard reconnect == nil, !pcControl, !live.active, account.signedIn else { return }
+        guard reconnect == nil, !pcControl, !sessionActive, !free.closing, account.signedIn else { return }
         problem = ""
         let tap = ProcessInfo.processInfo.systemUptime
         reconnect = Task { @MainActor in
@@ -149,7 +201,7 @@ struct GlideHome: View {
                 HStack(spacing:7) { Image("SkydiveMark").resizable().frame(width:23,height:23); Text("Skydive") }.font(.title2.bold()).padding(.top,compact ? 16 : 26)
                     .frame(maxWidth:.infinity)
                     .overlay(alignment:.topLeading) {
-                        if account.signedIn {
+                        if account.signedIn && !freeMode {
                             Button { inbox.open() } label: {
                                 Image(systemName:"bubble.left.and.text.bubble.right").font(.title3).padding(12)
                             }.accessibilityLabel("Replies").padding(.top,14).disabled(reconnect != nil)
@@ -159,15 +211,22 @@ struct GlideHome: View {
                         Button { settings = true } label: {
                             Image(systemName:"gearshape").font(.title3).padding(12)
                         }.accessibilityLabel("Settings")
-                        .padding(.top,14).disabled(live.active || account.busy || reconnect != nil)
+                        .padding(.top,14).disabled(sessionActive || free.closing || account.busy || reconnect != nil)
                     }
+                if !sessionActive && !free.closing && reconnect == nil && !account.busy {
+                    Picker("Voice mode",selection:$freeMode) {
+                        Text("ChatGPT").tag(false)
+                        Text("Free · on-device").tag(true)
+                    }.pickerStyle(.segmented).padding(.top,compact ? 12 : 20).frame(maxWidth:350)
+                        .onChange(of:freeMode) { _,_ in problem = "" }
+                }
                 Spacer(minLength:compact ? 12 : 30)
-                let d = min(orbSize,geo.size.width*0.46,geo.size.height*(compact ? 0.15 : 0.25))
-                SkydiveBloom(size:d,listening:live.streaming,
+                let d = min(orbSize,geo.size.width*0.46,geo.size.height*(compact ? 0.13 : (sessionActive ? 0.25 : 0.20)))
+                SkydiveBloom(size:d,listening:listening,
                              visible:!setup && !settings && page == nil && !share && !authorize)
-                    .scaleEffect(reduceMotion ? 1 : (live.streaming ? 1.055 : (live.active || reconnect != nil ? 0.96 : 1)))
-                    .animation(reduceMotion ? nil : .spring(duration:0.45,bounce:0.19),value:live.streaming)
-                    .animation(reduceMotion ? nil : .easeInOut(duration:0.22),value:live.active || reconnect != nil)
+                    .scaleEffect(reduceMotion ? 1 : (listening ? 1.055 : (sessionActive || reconnect != nil ? 0.96 : 1)))
+                    .animation(reduceMotion ? nil : .spring(duration:0.45,bounce:0.19),value:listening)
+                    .animation(reduceMotion ? nil : .easeInOut(duration:0.22),value:sessionActive || reconnect != nil)
                 Text(title).font(.system(size:30,weight:.bold)).tracking(-0.9).padding(.top,compact ? 16 : 40)
                     .contentTransition(.opacity)
                     .animation(reduceMotion ? nil : .easeInOut(duration:0.2),value:title)
@@ -178,7 +237,7 @@ struct GlideHome: View {
                     .animation(reduceMotion ? nil : .easeInOut(duration:0.2),value:subtitle)
                     .font(.body).lineSpacing(3).foregroundStyle(ink.opacity(0.73))
                     .frame(maxWidth:320).fixedSize(horizontal:false,vertical:true).padding(.top,12)
-                if live.note != nil && !live.quietInput {
+                if !freeMode && live.note != nil && !live.quietInput {
                     Button("Read full message") {
                         if let saved = inbox.items.first, saved.note == live.note { inbox.open(saved.id) }
                         else { showReply = true }
@@ -213,22 +272,25 @@ struct GlideHome: View {
                             .font(.subheadline).padding(.top,8)
                     }
                 }
-                if !live.active && !account.busy && reconnect == nil {
+                if !sessionActive && !account.busy && reconnect == nil {
                     if !problem.isEmpty { Text(problem).foregroundStyle(.red).padding(.top,16) }
-                    else if !live.message.isEmpty && account.signedIn {
+                    else if freeMode && !free.message.isEmpty {
+                        Text(free.message).font(.subheadline).foregroundStyle(.secondary).padding(.top,14)
+                    } else if !freeMode && !live.message.isEmpty && account.signedIn {
                         Text(live.message).font(.subheadline).foregroundStyle(.secondary).padding(.top,14)
                     }
                 }
                 Spacer(minLength:compact ? 16 : 40)
                 Button {
                     if let reconnect { reconnect.cancel() }
+                    else if free.active { free.stop() }
                     else if live.active { live.stop() }
                     else if account.busy { login?.cancel() }
                     else { beginSharing() }
                 } label: {
                     HStack(spacing:10) {
-                        if live.active { Image(systemName:"stop.fill") }
-                        else if reconnect == nil && !account.busy && account.signedIn && canStart {
+                        if sessionActive { Image(systemName:"stop.fill") }
+                        else if reconnect == nil && !account.busy && (freeMode || account.signedIn) && canStart {
                             Image(systemName:"waveform").font(.title3.weight(.semibold))
                         }
                         Text(actionTitle).font(.headline)
@@ -237,30 +299,33 @@ struct GlideHome: View {
                     .padding(.horizontal,20).padding(.vertical,15)
                     .frame(maxWidth:.infinity,minHeight:60)
                     .background {
-                        Capsule().fill(LinearGradient(colors:live.active
+                        Capsule().fill(LinearGradient(colors:sessionActive
                             ? [Color(red:0.85,green:0.17,blue:0.23),Color(red:0.72,green:0.08,blue:0.17)]
                             : [Color(red:0.07,green:0.42,blue:0.92),blue,Color(red:0.18,green:0.23,blue:0.78)],
                             startPoint:.topLeading,endPoint:.bottomTrailing))
                             .overlay(Capsule().strokeBorder(.white.opacity(0.24),lineWidth:1))
-                            .shadow(color:(live.active ? Color.red : blue).opacity(0.20),radius:14,y:7)
+                            .shadow(color:(sessionActive ? Color.red : blue).opacity(0.20),radius:14,y:7)
                     }
                     .contentShape(Capsule())
-                }.buttonStyle(.plain).frame(maxWidth:380)
-                    .animation(reduceMotion ? nil : .easeInOut(duration:0.24),value:live.active)
-                if !account.busy && !account.signedIn {
+                }.buttonStyle(.plain).frame(maxWidth:380).disabled(free.closing)
+                    .animation(reduceMotion ? nil : .easeInOut(duration:0.24),value:sessionActive)
+                if !freeMode && !account.busy && !account.signedIn {
                     Button("Sign in with a code instead") { usingCode = true; authorize = true }
                         .font(.subheadline).padding(.top,16)
                 }
-                if account.signedIn && !account.busy && !live.active && reconnect == nil {
+                if !freeMode && account.signedIn && !account.busy && !sessionActive && !free.closing && reconnect == nil {
                     Button { pcControl = true } label: {
                         Label("Control Windows PC",systemImage:"desktopcomputer")
                             .font(.subheadline.weight(.semibold)).frame(minHeight:44)
                     }.buttonStyle(.bordered).padding(.top,10)
                 }
-                if live.streaming {
+                if free.active {
+                    Label("Audio processed on this iPhone",systemImage:"mic.fill")
+                        .font(.footnote).foregroundStyle(ink.opacity(0.75)).padding(.top,18)
+                } else if live.streaming {
                     Label("Sharing screen and microphone with OpenAI",systemImage:"dot.radiowaves.left.and.right")
                         .font(.footnote).foregroundStyle(ink.opacity(0.75)).padding(.top,18)
-                } else if !live.active && account.signedIn && canStart && reconnect == nil {
+                } else if !freeMode && !sessionActive && account.signedIn && canStart && reconnect == nil {
                     Text("Pause or stop anytime").font(.footnote).foregroundStyle(ink.opacity(0.67))
                         .padding(.top,18)
                 }
@@ -332,6 +397,12 @@ struct GlideHome: View {
         } message: {
             Text("Sign in on OpenAI’s page. You may see Codex access. This client is unofficial and saves your sign-in in this iPhone’s Keychain until you sign out. Your screen and microphone stay off during sign-in.")
         }
+        .alert("Start local voice control?",isPresented:$freeConsent) {
+            Button("Start listening") { freeConsentGiven = true; startFreeSession() }
+            Button("Cancel",role:.cancel) {}
+        } message: {
+            Text("Skydive listens on this iPhone and uses the paired screen and touch connection. Say “Skydive” before each command. Stop anytime by saying “Skydive, stop session” or by returning here. No audio or screenshots are sent to OpenAI in this mode.")
+        }
         .alert("Share screen and microphone?",isPresented:$share) {
             Button("Start listening") { shareConsent = true; startSession() }
             Button("Cancel",role:.cancel) {}
@@ -340,9 +411,9 @@ struct GlideHome: View {
         }
         .onChange(of:SkydiveLaunch.shared.pending,initial:true) { _,_ in handleShortcut() }
         .onChange(of:phase) { _, phase in
-            if phase == .background { reconnect?.cancel(); live.background(true) }
-            if phase == .active { account.restoreIfNeeded(); live.background(false) }
-            model.sceneChanged(isBackground:phase == .background, streamingAudio:live.streaming)
+            if phase == .background { reconnect?.cancel(); live.background(true); free.background(true) }
+            if phase == .active { if !freeMode { account.restoreIfNeeded() }; live.background(false); free.background(false) }
+            model.sceneChanged(isBackground:phase == .background, streamingAudio:listening)
             if phase == .active { handleShortcut() }
         }
     }
